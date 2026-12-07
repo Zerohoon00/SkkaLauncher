@@ -26,7 +26,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           FORCE_NOTIFY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_notify || false }}
         run: |
           python3 - <<'PY'
@@ -55,7 +54,6 @@ jobs:
           name = rel.get("name") or tag
           url = rel.get("html_url", f"https://github.com/{repo}/releases")
           published_raw = rel.get("published_at", "")
-          body = (rel.get("body") or "릴리즈 노트가 없습니다.").strip()
           assets = rel.get("assets") or []
 
           is_new = bool(tag) and (tag != last_tag)
@@ -69,38 +67,6 @@ jobs:
                   f.write("changed=false\n")
               raise SystemExit(0)
 
-          def summarize_korean(release_name: str, release_body: str) -> str:
-              api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-              if not api_key:
-                  return ""
-              prompt = (
-                  "다음은 GitHub 릴리즈 노트입니다. 핵심 변경사항을 한국어로 깔끔하게 요약해 주세요.\n"
-                  "규칙:\n"
-                  "- 불릿 포인트(•) 4~6개로 간결하게 정리\n"
-                  "- 성능/VRAM/8GB GPU/업그레이드 주의사항이 있으면 반드시 포함\n"
-                  "- 불필요한 인사말이나 서두 없이 바로 요약만 출력\n\n"
-                  f"[릴리즈명] {release_name}\n"
-                  f"[원문]\n{release_body[:6000]}"
-              )
-              payload = json.dumps({"contents": [{"parts": [{"text": prompt}]}]}).encode("utf-8")
-              for model in ("gemini-3.5-flash-lite", "gemini-flash-lite-latest"):
-                  try:
-                      greq = urllib.request.Request(
-                          f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}",
-                          data=payload,
-                          headers={"Content-Type": "application/json"},
-                          method="POST",
-                      )
-                      with urllib.request.urlopen(greq, timeout=30) as gresp:
-                          gdata = json.loads(gresp.read().decode("utf-8"))
-                      text = gdata["candidates"][0]["content"]["parts"][0]["text"].strip()
-                      if text:
-                          print(f"Summarized with {model} ({len(text)} chars)")
-                          return text
-                  except Exception as e:
-                      print(f"Gemini summarize failed ({model}): {e}")
-              return ""
-
           kst_str = published_raw
           if published_raw:
               try:
@@ -109,15 +75,6 @@ jobs:
                   kst_str = kst.strftime("%Y-%m-%d %H:%M (KST)")
               except Exception:
                   pass
-
-          summary = summarize_korean(name, body)
-          if summary:
-              description = f"**🤖 AI 한글 요약**\n{summary}"
-          else:
-              description = body
-
-          if len(description) > 1800:
-              description = description[:1800].rstrip() + "\n… (전체 내용은 위 링크에서 확인)"
 
           asset_lines = [
               f"• [{a['name']}]({a['browser_download_url']})"
@@ -133,7 +90,6 @@ jobs:
                   {
                       "title": f"{prefix}{name}",
                       "url": url,
-                      "description": description,
                       "color": 0x5865F2,
                       "fields": [
                           {"name": "버전 태그", "value": f"`{tag}`", "inline": True},
