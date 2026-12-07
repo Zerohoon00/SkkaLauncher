@@ -13,7 +13,7 @@ frame_rate = 60
 ; The output size the game renders at: default, or one of 3840x2160, 2560x1440, 1920x1080,
 ; 1664x936, 1280x720. default leaves the size the game's own settings hold. A smaller size costs
 ; the graphics card less.
-resolution = default
+resolution = 1920x1080
 
 ; The upscaler (DLSS or FSR), its mode and sharpening, frame generation and Reflex are set in the game, in the menu F10 shows: a
 ; change there takes effect while the game runs and is kept in data\.
@@ -28,7 +28,7 @@ stream_budget = default
 ; all, or names from this list separated by commas (as: vcp, ultimate).
 ;   ultimate   the Ultimate Edition Upgrade
 ;   vcp        the Vice City Pack
-licenses = none
+licenses = all
 
 ; Pipeline pre-compilation at startup:
 ;   all   compile all listed pipelines at the menu up front (fewer stutters while playing)

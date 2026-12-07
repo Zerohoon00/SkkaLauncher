@@ -1,15 +1,14 @@
-// 스까런처: larp(DelusionFix 1.3.4 한글·F4판 및 순정 CNF)를 한글로 설정하고 실행하는 런처.
-// .NET Framework 4의 C# 컴파일러(C# 5.0)로 빌드: build.ps1.
+// 스까런처: larp(cnf 빌드)를 한글로 설정하고 실행하는 런처.
+// 경로(larp 빌드 폴더, 게임 폴더), 그래픽 설정(settings.ini 전부), 세이브 가져오기, Series X/S 선택, 게임 시작.
+// .NET Framework 4의 C# 컴파일러로 빌드: build.ps1.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -48,8 +47,20 @@ static class Ui {
     }
 }
 
-/// 런처 자신의 설정: %LOCALAPPDATA%\SkkaLauncher\launcher.ini (key=value).
-public static class Conf {
+/// 런처 자신의 설정: %LOCALAPPDATA%\MixFox-CNF\launcher.ini (key=value).
+/// 스까런처 순정판(SkkaLauncher-순정.exe, -define:ORIGINAL): 게임은 CNF 원본 larp(bin\larp-cnf-original.exe)로,
+/// 키보드·마우스는 예전 방식(xinput DLL, bindings.ini)으로. 설정 파일은 스까런처와 같이 씁니다.
+static class Edition {
+#if ORIGINAL
+    public const bool Original = true;
+    public const string Name = "스까런처 순정";
+#else
+    public const bool Original = false;
+    public const string Name = "스까런처";
+#endif
+}
+
+static class Conf {
     public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SkkaLauncher");
     static readonly string File_ = Path.Combine(Dir, "launcher.ini");
     static Dictionary<string, string> values;
@@ -76,86 +87,10 @@ public static class Conf {
     }
 }
 
-/// options.ini 읽기/쓰기 (주석과 다른 키를 보존하며 UTF-8 No-BOM 저장).
-public static class OptionsIni {
-    public static string FileOf(string folder) { return Path.Combine(folder, "options.ini"); }
-
-    public static string Get(string folder, string key, string def) {
-        if (string.IsNullOrEmpty(folder)) return def;
-        string path = FileOf(folder);
-        if (!File.Exists(path)) return def;
-        string target = key.ToLowerInvariant();
-        string result = null;
-        try {
-            foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) {
-                string t = line.Trim();
-                if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
-                int eq = t.IndexOf('=');
-                if (eq <= 0) continue;
-                string k = t.Substring(0, eq).Trim().ToLowerInvariant();
-                if (k != target) continue;
-                string v = t.Substring(eq + 1).Trim();
-                if (k == "game_dir") {
-                    v = v.Trim('"');
-                } else {
-                    int c = v.IndexOfAny(new[] { ';', '#' });
-                    if (c >= 0) v = v.Substring(0, c);
-                    v = v.Trim().ToLowerInvariant();
-                }
-                result = v;
-            }
-        } catch { }
-        return result != null ? result : def;
-    }
-
-    public static void Set(string folder, string key, string value) {
-        if (string.IsNullOrEmpty(folder)) return;
-        string path = FileOf(folder);
-        var lines = new List<string>();
-        if (File.Exists(path)) {
-            lines.AddRange(File.ReadAllLines(path, Encoding.UTF8));
-        } else {
-            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("options.ini")) {
-                if (s != null) {
-                    using (var r = new StreamReader(s, Encoding.UTF8)) {
-                        string text = r.ReadToEnd().Replace("\r\n", "\n");
-                        lines.AddRange(text.Split('\n'));
-                        while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
-                    }
-                }
-            }
-        }
-        string target = key.ToLowerInvariant();
-        int at = -1;
-        for (int i = 0; i < lines.Count; i++) {
-            string t = lines[i].Trim();
-            if (t.Length == 0 || t.StartsWith(";") || t.StartsWith("#")) continue;
-            int eq = t.IndexOf('=');
-            if (eq > 0 && t.Substring(0, eq).Trim().ToLowerInvariant() == target) at = i;
-        }
-        string entry = key + " = " + value;
-        if (at >= 0) lines[at] = entry;
-        else lines.Add(entry);
-        Directory.CreateDirectory(folder);
-        File.WriteAllText(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(false));
-    }
-}
-
-public sealed class LarpCaps {
-    public bool HasNvProfileHyphen;
-    public bool HasNvProfileStock;
-    public bool HasLang;
-    public bool HasLangKo;
-    public bool IsEnhanced { get { return HasNvProfileHyphen || HasLang; } }
-}
-
-/// CNF / DelusionFix(larp) 폴더와 실행 파일 기능 감지.
-public static class Cnf {
+/// CNF(larp) 폴더와 그 안의 것들.
+static class Cnf {
     public const string TitleId = "7952987A";
     public const string GameExe = "game_scarlett_master.exe";
-
-    static string cachedCapsKey;
-    static LarpCaps cachedCaps;
 
     public static bool IsCnf(string dir) { return !string.IsNullOrEmpty(dir) && File.Exists(Path.Combine(Path.Combine(dir, "bin"), "larp.exe")); }
 
@@ -168,63 +103,14 @@ public static class Cnf {
             if (IsCnf(here)) return here;
             if (IsCnf(Path.GetDirectoryName(here))) return Path.GetDirectoryName(here);
             string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            foreach (string guess in new[] {
-                Path.Combine(home, @"Downloads\PORT\DelusionFix8GB (1)"),
-                Path.Combine(home, @"Desktop\larp"),
-                Path.Combine(home, @"Downloads\larp"),
-                @"C:\larp", @"D:\larp", @"E:\larp"
-            })
+            foreach (string guess in new[] { Path.Combine(home, @"Desktop\larp"), Path.Combine(home, @"Downloads\larp"), @"C:\larp", @"D:\larp", @"E:\larp" })
                 if (IsCnf(guess)) return guess;
             return saved;
         }
     }
     public static bool Ok { get { return IsCnf(Folder); } }
-    public static string Larp { get { return Path.Combine(Path.Combine(Folder, "bin"), "larp.exe"); } }
-
-    public static LarpCaps Caps {
-        get {
-            string exe = Ok ? Larp : "";
-            if (exe.Length == 0 || !File.Exists(exe)) return new LarpCaps();
-            try {
-                var fi = new FileInfo(exe);
-                string key = exe + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks;
-                if (cachedCaps != null && cachedCapsKey == key) return cachedCaps;
-                var err = new StringBuilder();
-                var psi = new ProcessStartInfo(exe, "--help") {
-                    UseShellExecute = false,
-                    CreateNoWindow = true,
-                    RedirectStandardOutput = true,
-                    RedirectStandardError = true,
-                    StandardOutputEncoding = Encoding.UTF8,
-                    StandardErrorEncoding = Encoding.UTF8,
-                    WorkingDirectory = Folder
-                };
-                string stdout = "";
-                using (var p = Process.Start(psi)) {
-                    p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-                        if (e.Data != null) err.AppendLine(e.Data);
-                    };
-                    p.BeginErrorReadLine();
-                    stdout = p.StandardOutput.ReadToEnd();
-                    if (!p.WaitForExit(8000)) { try { p.Kill(); } catch { } }
-                }
-                string txt = stdout + "\n" + err.ToString();
-                var c = new LarpCaps();
-                c.HasNvProfileHyphen = txt.Contains("nv-profile");
-                c.HasNvProfileStock = !c.HasNvProfileHyphen && txt.Contains("nvprofile");
-                c.HasLang = txt.Contains("--lang");
-                c.HasLangKo = c.HasLang && (txt.Contains(", ko,") || txt.Contains("en, ko") || txt.Contains("ko, "));
-                cachedCapsKey = key;
-                cachedCaps = c;
-                return c;
-            } catch {
-                return new LarpCaps();
-            }
-        }
-    }
-
-    public static bool IsEnhanced { get { return Caps.IsEnhanced; } }
-
+    public static string Larp { get { if (Edition.Original) return Path.Combine(Path.Combine(Folder, "bin"), "larp-cnf-original.exe"); return Path.Combine(Path.Combine(Folder, "bin"), "larp.exe"); } }
+    /// 세이브·설정 폴더: 런처에서 바꾼 곳, 아니면 CNF 폴더의 data.
     public static string Data { get { string d = Conf.Get("data", ""); return d.Length > 0 ? d : Path.Combine(Folder, "data"); } }
     public static bool DataCustom { get { return Conf.Get("data", "").Length > 0; } }
     public static string TitleData { get { return Path.Combine(Data, TitleId); } }
@@ -235,214 +121,59 @@ public static class Cnf {
 
     public static string GameFolder {
         get {
-            string fromOpt = "";
-            try { fromOpt = OptionsIni.Get(Folder, "game_dir", ""); } catch { }
-            if (fromOpt.Length > 0 && File.Exists(Path.Combine(fromOpt, GameExe))) return fromOpt;
-            string fromTxt = "";
             try {
                 string f = Path.Combine(Folder, "game-dir.txt");
-                if (File.Exists(f)) {
-                    string[] l = File.ReadAllLines(f, Encoding.UTF8);
-                    if (l.Length > 0) fromTxt = l[0].Trim().Trim('\uFEFF').Trim('"');
-                }
+                if (File.Exists(f)) { string[] l = File.ReadAllLines(f); if (l.Length > 0) return l[0].Trim().Trim('\uFEFF'); }
             } catch { }
-            if (fromTxt.Length > 0 && File.Exists(Path.Combine(fromTxt, GameExe))) return fromTxt;
-            return fromOpt.Length > 0 ? fromOpt : fromTxt;
+            return Conf.Get("game", "");
         }
-        set {
-            OptionsIni.Set(Folder, "game_dir", value);
-            File.WriteAllText(Path.Combine(Folder, "game-dir.txt"), value + "\r\n", new UTF8Encoding(false));
+        set { Conf.Set("game", value); File.WriteAllText(Path.Combine(Folder, "game-dir.txt"), value + "\r\n", new UTF8Encoding(false)); }
+    }
+
+    /// 고른 빌드의 이름: BUILD.txt 첫 줄, 없으면 폴더 이름.
+    public static string BuildName {
+        get {
+            if (!Ok) return "";
+            try {
+                string b = Path.Combine(Folder, "BUILD.txt");
+                if (File.Exists(b)) { string[] l = File.ReadAllLines(b); if (l.Length > 0 && l[0].Trim().Length > 0) { string n = l[0].Trim(); return n.Length > 48 ? n.Substring(0, 48) : n; } }
+            } catch { }
+            return Path.GetFileName(Folder.TrimEnd('\\'));
         }
+    }
+
+    /// 다른 빌드 폴더로 바꿉니다: 세이브·설정은 지금 쓰던 곳을 그대로 쓰고(따로 정하지 않았으면 지금 빌드의 data),
+    /// 게임 폴더도 새 빌드의 game-dir.txt에 적어 둡니다.
+    public static void UseBuild(string at) {
+        string before = Ok ? Folder : null;
+        if (before != null && !before.Equals(at, StringComparison.OrdinalIgnoreCase) && !DataCustom && Directory.Exists(Path.Combine(before, "data")))
+            Conf.Set("data", Path.Combine(before, "data"));
+        string game = GameFolder;
+        Conf.Set("cnf", at);
+        if (game.Length > 0 && !File.Exists(Path.Combine(at, "game-dir.txt"))) { try { GameFolder = game; } catch { } }
     }
     public static bool GameOk { get { string g = GameFolder; return g.Length > 0 && File.Exists(Path.Combine(g, GameExe)); } }
 
-    public static bool Running { get { return Process.GetProcessesByName("larp").Length > 0; } }
+    public static bool Running { get { return Process.GetProcessesByName("larp").Length + Process.GetProcessesByName("larp-amd").Length + Process.GetProcessesByName("larp-cnf-original").Length > 0; } }
+
+    /// CNF(larp) 빌드를 받는 곳.
+    /// 스까런처가 CNF를 처음 설치할 때 권하는 곳.
     public static string DefaultFolder { get { return Path.Combine(Conf.Dir, "CNF"); } }
-
-    public static string BuildInfo {
-        get {
-            string info = "";
-            try {
-                string bt = Path.Combine(Folder, "BUILD.txt");
-                if (File.Exists(bt)) {
-                    foreach (string line in File.ReadAllLines(bt, Encoding.UTF8)) {
-                        string t = line.Trim();
-                        if (t.Length > 0) { info = t; break; }
-                    }
-                }
-            } catch { }
-            try {
-                string exe = Larp;
-                if (File.Exists(exe)) {
-                    var fi = new FileInfo(exe);
-                    string mb = (fi.Length / (1024.0 * 1024.0)).ToString("0.0", CultureInfo.InvariantCulture);
-                    string fileNote = "bin\\larp.exe (" + fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm") + ", " + mb + " MB)";
-                    info = info.Length > 0 ? info + "\n" + fileNote : fileNote;
-                }
-            } catch { }
-            return info;
-        }
-    }
-
-    public static bool HasDlss { get { return File.Exists(Path.Combine(Path.Combine(Path.Combine(Folder, "bin"), "dlss"), "nvngx_dlss.dll")); } }
-    public static bool HasStreamline { get { return File.Exists(Path.Combine(Path.Combine(Path.Combine(Folder, "bin"), "streamline"), "sl.interposer.dll")); } }
-    public static bool HasFsr { get { return File.Exists(Path.Combine(Path.Combine(Path.Combine(Folder, "bin"), "fsr"), "amd_fidelityfx_loader_dx12.dll")); } }
-    public static bool HasOldAmdExe { get { return File.Exists(Path.Combine(Path.Combine(Folder, "bin"), "larp-amd.exe")); } }
-    public static string ConfigureCmd { get { return Path.Combine(Folder, "configure.cmd"); } }
-    public static string GpuFixer { get { return Path.Combine(Folder, "LarpGpuFixer.exe"); } }
-    public static bool HasGpuFixer { get { return File.Exists(GpuFixer); } }
 }
 
-/// DLC / 애드온 라이선스 (LARP_OWNED).
-public static class Addons {
-    public static string Choice {
-        get {
-            string c = Conf.Get("licenses", "");
-            if (c.Length > 0) return c;
-            if (Cnf.Ok) {
-                string fromOpt = OptionsIni.Get(Cnf.Folder, "licenses", "all");
-                if (fromOpt.Length > 0) return fromOpt;
-            }
-            return "all";
-        }
-    }
-
-    public static void SetChoice(string v) {
-        Conf.Set("licenses", v);
-        if (Cnf.Ok) { try { OptionsIni.Set(Cnf.Folder, "licenses", v); } catch { } }
-    }
-
-    public static string EnvValue(string v) {
-        string norm = (v ?? "all").Trim().ToLowerInvariant();
-        if (norm == "none" || norm.Length == 0) return "";
-        if (norm == "all") return "9PN4LLBR8RCH,9PLVSSH8849X";
-        var ids = new List<string>();
-        foreach (string part in norm.Split(',')) {
-            string k = part.Trim();
-            string id = k == "ultimate" ? "9PN4LLBR8RCH" : k == "vcp" ? "9PLVSSH8849X" : "";
-            if (id.Length > 0 && !ids.Contains(id)) ids.Add(id);
-        }
-        return string.Join(",", ids.ToArray());
-    }
-}
-
-public sealed class NvStatus {
-    public string State;
-    public string Detail;
-}
-
-/// NVIDIA 드라이버 셰이더 힙 설정: DelusionFix(nv-profile) 및 순정(nvprofile) 정확 판별 + Profile Inspector 폴백.
-public static class Nvidia {
+/// NVIDIA Profile Inspector로 cnf 프로필(셰이더 힙 1GB)을 드라이버에 넣습니다.
+static class Nvidia {
     public const string ZipUrl = "https://github.com/Orbmu2k/nvidiaProfileInspector/releases/download/v3.0.2.3/nvidiaProfileInspector.zip";
     public static readonly string Dir = Path.Combine(Conf.Dir, "nvidiaProfileInspector");
     public static string Exe { get { return Path.Combine(Dir, "nvidiaProfileInspector.exe"); } }
+    /// 0x001ABC0F: DX12 셰이더 힙에 잡아 두는 가상 주소 공간 (기본 512MB) → 0x40000000 (1GB).
     public const uint SettingId = 0x001ABC0F, Value = 0x40000000;
 
     public static bool HasCard {
         get { try { using (var k = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\NVIDIA Corporation\Global")) return k != null; } catch { return false; } }
     }
 
-    static int RunReadOnly(string exe, string args, out string output) {
-        output = "";
-        try {
-            var err = new StringBuilder();
-            var psi = new ProcessStartInfo(exe, args) {
-                UseShellExecute = false,
-                CreateNoWindow = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                StandardOutputEncoding = Encoding.UTF8,
-                StandardErrorEncoding = Encoding.UTF8,
-                WorkingDirectory = Cnf.Folder
-            };
-            using (var p = Process.Start(psi)) {
-                p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e) {
-                    if (e.Data != null) err.AppendLine(e.Data);
-                };
-                p.BeginErrorReadLine();
-                string stdout = p.StandardOutput.ReadToEnd();
-                if (!p.WaitForExit(12000)) { try { p.Kill(); } catch { } return -1; }
-                output = (stdout + "\n" + err.ToString()).Trim();
-                return p.ExitCode;
-            }
-        } catch {
-            return -1;
-        }
-    }
-
-    static string FirstUsefulLine(string text) {
-        if (string.IsNullOrEmpty(text)) return "";
-        foreach (string raw in text.Replace("\r\n", "\n").Split('\n')) {
-            string t = raw.Trim();
-            if (t.Length > 0 && !t.StartsWith("D3D12 runtime:")) return t;
-        }
-        return text.Trim();
-    }
-
-    public static NvStatus Inspect() {
-        var st = new NvStatus { State = "unsupported", Detail = "" };
-        if (!Cnf.Ok) return st;
-        var caps = Cnf.Caps;
-        string output;
-        if (caps.HasNvProfileHyphen) {
-            int code = RunReadOnly(Cnf.Larp, "nv-profile", out output);
-            st.Detail = FirstUsefulLine(output);
-            string low = output.ToLowerInvariant();
-            if (low.Contains("shader heap 1024 mib") || low.Contains("shader heap 2048 mib") || low.Contains("0x40000000") || low.Contains("0x80000000")) {
-                st.State = "ok";
-                return st;
-            }
-            if (code == 3 || low.Contains("not an nvidia") || low.Contains("no nvidia") || low.Contains("no nvapi")) {
-                st.State = "no_nvidia";
-                return st;
-            }
-            if (code >= 0) {
-                st.State = "unset";
-                return st;
-            }
-            return st;
-        }
-        if (caps.HasNvProfileStock) {
-            int code = RunReadOnly(Cnf.Larp, "nvprofile", out output);
-            st.Detail = FirstUsefulLine(output);
-            string low = output.ToLowerInvariant();
-            if (low.Contains("unrecognized") || low.Contains("wasn't recognized")) {
-                st.State = "unsupported";
-                return st;
-            }
-            if (code == 0) { st.State = "ok"; return st; }
-            if (code == 3) { st.State = "no_nvidia"; return st; }
-            if (code == 2 || code == 1) { st.State = "unset"; return st; }
-        }
-        return st;
-    }
-
-    public static int ApplyEnhanced(int mb) {
-        var psi = new ProcessStartInfo(Cnf.Larp, "nv-profile --mb " + mb) {
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = Cnf.Folder
-        };
-        using (var p = Process.Start(psi)) {
-            if (!p.WaitForExit(30000)) return -2;
-            return p.ExitCode;
-        }
-    }
-
-    public static int ApplyBuiltIn() {
-        var psi = new ProcessStartInfo(Cnf.Larp, "nvprofile") {
-            UseShellExecute = true,
-            Verb = "runas",
-            WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = Cnf.Folder
-        };
-        using (var p = Process.Start(psi)) {
-            if (!p.WaitForExit(30000)) return -2;
-            return p.ExitCode;
-        }
-    }
-
+    /// 없으면 GitHub 공식 배포본을 받아 풉니다.
     public static void Download(Action<string> say) {
         if (File.Exists(Exe)) return;
         Directory.CreateDirectory(Dir);
@@ -460,6 +191,7 @@ public static class Nvidia {
         if (!File.Exists(Exe)) throw new Exception("받은 압축에 nvidiaProfileInspector.exe가 없습니다.");
     }
 
+    /// cnf 프로필 파일 (.nip): larp.exe, 게임 exe, victory.exe에 셰이더 힙 1GB.
     public static string WriteProfile() {
         string nip = Path.Combine(Dir, "cnf.nip");
         var x = new StringBuilder();
@@ -476,6 +208,7 @@ public static class Nvidia {
         return nip;
     }
 
+    /// 관리자 권한으로 조용히 넣기 (Windows 권한 확인 창이 뜹니다). 끝난 뒤 종료 코드.
     public static int Import(string nip) {
         var psi = new ProcessStartInfo(Exe, "-silentImport \"" + nip + "\"") { UseShellExecute = true, Verb = "runas", WorkingDirectory = Dir };
         using (var p = Process.Start(psi)) {
@@ -485,193 +218,256 @@ public static class Nvidia {
     }
 
     public static bool Applied { get { return Conf.Get("nvidia", "") == "1"; } }
+
+    // ---- 원래대로: 드라이버 설정에서 셰이더 힙(0x001ABC0F)만 지웁니다 (드라이버 기본값으로) ----
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate IntPtr QueryFn(uint id);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int NoArg();
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int SessionOut(out IntPtr session);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int SessionFn(IntPtr session);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FindProfile(IntPtr session, [MarshalAs(UnmanagedType.LPArray)] ushort[] name, out IntPtr profile);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int FindApp(IntPtr session, [MarshalAs(UnmanagedType.LPArray)] ushort[] name, out IntPtr profile, IntPtr app);
+    [UnmanagedFunctionPointer(CallingConvention.Cdecl)] delegate int DeleteSetting(IntPtr session, IntPtr profile, uint id);
+    [DllImport("nvapi64.dll", EntryPoint = "nvapi_QueryInterface", CallingConvention = CallingConvention.Cdecl)] static extern IntPtr NvQuery(uint id);
+
+    static T Fn<T>(uint id) where T : class {
+        IntPtr f = NvQuery(id);
+        if (f == IntPtr.Zero) throw new Exception("NVAPI 함수 " + id.ToString("X8") + " 없음");
+        return (T)(object)Marshal.GetDelegateForFunctionPointer(f, typeof(T));
+    }
+
+    static ushort[] Text(string s) { var b = new ushort[2048]; for (int i = 0; i < s.Length && i < 2047; i++) b[i] = s[i]; return b; }
+
+    /// 관리자 권한으로 돌 때 (`--nv-revert`): larp·게임 exe가 든 프로필과 스까런처·larp가 만드는 프로필에서
+    /// 셰이더 힙 설정을 지웁니다. 0 성공, 1 실패, 2 관리자 권한 필요.
+    public static int RevertNow() {
+        try {
+            if (Fn<NoArg>(0x0150E828)() != 0) return 1;                     // NvAPI_Initialize
+            IntPtr session;
+            if (Fn<SessionOut>(0x0694D52E)(out session) != 0) return 1;      // DRS_CreateSession
+            try {
+                if (Fn<SessionFn>(0x375DBD6B)(session) != 0) return 1;      // DRS_LoadSettings
+                var findApp = Fn<FindApp>(0xEEE566B2);                      // DRS_FindApplicationByName
+                var findProfile = Fn<FindProfile>(0x7E4A9A0B);              // DRS_FindProfileByName
+                var delete = Fn<DeleteSetting>(0xE4A26362);                 // DRS_DeleteProfileSetting
+                var profiles = new List<IntPtr>();
+                IntPtr app = Marshal.AllocHGlobal(12296);
+                try {
+                    foreach (string exe in new[] { "larp.exe", Cnf.GameExe, "victory.exe" }) {
+                        for (int i = 0; i < 12296; i++) Marshal.WriteByte(app, i, 0);
+                        Marshal.WriteInt32(app, 12296 | (1 << 16));          // NVDRS_APPLICATION_VER1
+                        IntPtr prof;
+                        if (findApp(session, Text(exe), out prof, app) == 0 && prof != IntPtr.Zero && !profiles.Contains(prof)) profiles.Add(prof);
+                    }
+                } finally { Marshal.FreeHGlobal(app); }
+                foreach (string name in new[] { "cnf", "larp", "Larp (shader heap)" }) {
+                    IntPtr prof;
+                    if (findProfile(session, Text(name), out prof) == 0 && prof != IntPtr.Zero && !profiles.Contains(prof)) profiles.Add(prof);
+                }
+                foreach (IntPtr prof in profiles) {
+                    int r = delete(session, prof, SettingId);
+                    if (r == -137) return 2;                                 // INVALID_USER_PRIVILEGE
+                }
+                int saved = Fn<SessionFn>(0xFCBC7E14)(session);              // DRS_SaveSettings
+                if (saved == -137) return 2;
+                return saved == 0 ? 0 : 1;
+            } finally { try { Fn<SessionFn>(0xDAD9CFF8)(session); } catch { } }  // DRS_DestroySession
+        } catch { return 1; }
+    }
+
+    /// 이 런처를 관리자 권한으로 한 번 더 띄워 RevertNow를 합니다 (Windows 권한 확인 창).
+    public static int Revert() {
+        var psi = new ProcessStartInfo(Application.ExecutablePath, "--nv-revert") { UseShellExecute = true, Verb = "runas" };
+        using (var p = Process.Start(psi)) { if (!p.WaitForExit(60000)) return -2; return p.ExitCode; }
+    }
 }
 
-/// 키보드·마우스: DelusionFix(controls.ini + LARP_CONTROLS)와 순정 CNF(bindings.ini + LARP_MNK_BINDINGS) 자동 대응.
-public static class Input {
-    public static string Bindings { get { return Path.Combine(Cnf.Folder, "bindings.ini"); } }
-    public static string Controls { get { return Path.Combine(Cnf.Folder, "controls.ini"); } }
-    public static string ActiveFile { get { return Cnf.IsEnhanced ? Controls : Bindings; } }
-    static string OldDll { get { return Path.Combine(Path.Combine(Cnf.Folder, "bin"), "xinput1_4.dll"); } }
+/// 키보드·마우스: larp 자체 기능 (gamingwithhomie판, CNF 폴더의 controls.ini).
+static class Input {
+    // larp(gamingwithhomie판)의 자체 마우스·키보드 (LARP_CONTROLS=mnk)와 그 키 파일 CNF폴더\controls.ini.
+    // 예전 스까런처 마우스 DLL(bin\xinput1_4.dll)은 쓰지 않습니다 (켜져 있으면 .off로 꺼 둠).
+    static string Bin { get { return Path.Combine(Cnf.Folder, "bin"); } }
+    static string Dll { get { return Path.Combine(Bin, "xinput1_4.dll"); } }
+    public static string Bindings { get { return Path.Combine(Cnf.Folder, "controls.ini"); } }
 
-    public static bool MouseOn { get { return Conf.Get("mouse", "1") == "1"; } }
-    public static bool DirectLook { get { return Conf.Get("look-style", "direct") == "direct"; } }
-    public static void SetDirectLook(bool v) { Conf.Set("look-style", v ? "direct" : "larp"); }
+    /// 스까 상황별 키보드·마우스(입력 DLL)를 켰는지: 켤 때만 DLL을 넣고 빌드 자체 키보드·마우스는 끕니다.
+    public static bool MouseOn { get { return Conf.Get("skka-input", "0") == "1"; } }
+    /// 키보드·마우스 끄기 (패드만): 빌드 자체 키보드·마우스를 LARP_CONTROLS=pad로 끔.
+    public static bool KbmOff { get { return Conf.Get("kbm-off", "0") == "1"; } }
 
-    const float BaseAimSens = 0.0015f;
-    const float BaseStickSens = 0.135f;
+    /// 키보드 방식: "larp" (gamingwithhomie판 larp 자체, controls.ini) 또는 "old" (예전 스까런처 xinput DLL, 상황별 키 bindings.ini).
+    public static bool OldKeys { get { return true; } }
+    /// 마우스(시점) 방식: "larp" (스틱처럼) 또는 "old" (xinput DLL이 카메라를 직접 돌림, 다너식).
+    public static bool OldLook { get { return true; } }
+    /// 마우스 "direct": larp v1.1.0에 들어온 다너식 1:1 카메라 (LARP_MOUSE_CAMERA=direct, DLL 없이).
+    public static bool DirectLook { get { return false; } }
+    /// 순정판: CNF 원본엔 키보드·마우스도 PS 패드도 없어서, 둘 중 하나라도 켜면 DLL이 맡습니다.
+    public static bool NeedsDll { get { return Edition.Original ? MouseOn || Conf.Get("ps", "1") == "1" : MouseOn && (OldKeys || OldLook); } }
+    public static string OldBindings { get { return Path.Combine(Bin, "bindings.ini"); } }
+    static string OldIni { get { return Path.Combine(Bin, "skka-input.ini"); } }
+    const float OldBaseSens = 0.0015f;
+    /// 지금 방식의 키 파일.
+    public static string KeyFile { get { return OldKeys ? OldBindings : Bindings; } }
 
-    const string FallbackBindings =
-        "# Edit while the game is closed, or save for your next launch.\r\n" +
-        "Sensitivity = 0.135\r\n" +
-        "NativeAim = 1\r\n" +
-        "AimSensitivity = 0.0015\r\n" +
-        "InvertY = 0\r\n" +
-        "MenuMouse = 1\r\n" +
-        "MoveUp = W\r\nMoveDown = S\r\nMoveLeft = A\r\nMoveRight = D\r\n" +
-        "Sprint = Shift\r\nSprintMode = click\r\n" +
-        "RT = Mouse1\r\nLT = Mouse2\r\nA = Enter\r\nB = R, Backspace\r\nX = Space\r\nY = F\r\n" +
-        "LB = Tab\r\nRB = Q\r\nLS = Ctrl\r\nRS = Mouse3\r\nMenu = Esc\r\nView = V\r\n" +
-        "DpadUp = Up\r\nDpadDown = Down\r\nDpadLeft = Left\r\nDpadRight = Right\r\n";
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern bool WritePrivateProfileString(string section, string key, string value, string file);
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern int GetPrivateProfileString(string section, string key, string def, StringBuilder ret, int size, string file);
+    static string OldValue(string key, string def) { var sb = new StringBuilder(64); GetPrivateProfileString("input", key, def, sb, 64, OldIni); return sb.ToString(); }
 
-    const string FallbackControls =
-        "sensitivity = 1.0\r\ninvert_y = 0\r\nwheel_invert = 0\r\nvehicle_auto_center = 1\r\nkeyboard_driving = 0\r\n\r\n" +
-        "move_up = W\r\nmove_down = S\r\nmove_left = A\r\nmove_right = D\r\n" +
-        "sprint = SHIFT\r\nconfirm = ENTER\r\njump = SPACE\r\nreload = R\r\ncancel = BACKSPACE\r\n" +
-        "enter_vehicle = F\r\ninteract = E\r\nweapon_wheel = TAB\r\ncover = Q\r\ncrouch = CTRL\r\n" +
-        "look_behind = C\r\nview = V\r\nmenu = ESC\r\npause = P\r\nmap = M\r\naim_key = Z\r\nshoot_key = X\r\n" +
-        "dpad_up = UP\r\ndpad_down = DOWN\r\ndpad_left = LEFT\r\ndpad_right = RIGHT\r\n";
-
-    public static void EnsureBindings() {
-        if (File.Exists(Bindings)) return;
-        Directory.CreateDirectory(Path.GetDirectoryName(Bindings));
-        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("bindings.ini")) {
-            if (s != null) { using (var f = File.Create(Bindings)) s.CopyTo(f); return; }
-        }
-        File.WriteAllText(Bindings, FallbackBindings, new UTF8Encoding(false));
+    /// 예전 방식: DLL이 읽는 skka-input.ini (마우스 켬, 패드는 larp의 SDL이 읽으므로 DLL의 듀얼센스는 끔)와 bindings.ini.
+    public static void PrepareOld() {
+        Directory.CreateDirectory(Bin);
+        string off = Dll + ".off";
+        if (!File.Exists(Dll) && File.Exists(off)) { try { File.Move(off, Dll); } catch { } }
+        WritePrivateProfileString("input", "mouse", !Edition.Original || MouseOn ? "1" : "0", OldIni);
+        WritePrivateProfileString("input", "dualsense", Edition.Original && Conf.Get("ps", "1") == "1" ? "1" : "0", OldIni);
+        WritePrivateProfileString("input", "keys", OldKeys ? "1" : "0", OldIni);
+        WritePrivateProfileString("input", "look", OldLook ? "1" : "0", OldIni);
+        if (OldKeys && !File.Exists(OldBindings)) WriteOldBindings();
     }
 
-    public static void EnsureControls() {
-        if (File.Exists(Controls)) {
-            // DelusionFix 기본 2줄 스텁(enabled = 0)뿐이면 키 배치 목록을 채워 넣되 enabled 값은 유지.
-            if (ReadFileValue(Controls, "move_up", "") == "") {
-                string prevEnabled = ReadFileValue(Controls, "enabled", "");
-                string tmpl = ReadResourceText("controls.example.ini") ?? FallbackControls;
-                if (prevEnabled.Length > 0) tmpl = "enabled = " + prevEnabled + "\r\n\r\n" + tmpl;
-                File.WriteAllText(Controls, tmpl, new UTF8Encoding(false));
-            }
-            return;
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(Controls));
-        string text = ReadResourceText("controls.example.ini") ?? FallbackControls;
-        File.WriteAllText(Controls, text, new UTF8Encoding(false));
+    /// 예전 방식의 기본 키 (DLL에 든 기본값과 같음: IndianStalker/larp-mouse-keyboard 기준).
+    public static void WriteOldBindings() {
+        File.WriteAllText(OldBindings,
+            "# 스까런처 마우스·키보드 키 배치 (다너 형식). 버튼 = 키, 키 (여러 개는 쉼표).\r\n" +
+            "# 게임 안 F4 치트 → 키 배치에서 상황별(걷기·조준·차량·자전거·항공기)로 바꿀 수 있고, 바로 적용됩니다. [ ]로 감도.\r\n" +
+            "# Mouse1 왼쪽, Mouse2 오른쪽, Mouse3 휠 누르기, Mouse4/5 옆 버튼.\r\n" +
+            "MoveUp = W\r\nMoveDown = S\r\nMoveLeft = A\r\nMoveRight = D\r\nRT = Mouse1, C\r\nLT = Mouse2, Z\r\nA = Space\r\nB = R, Backspace\r\nX = X\r\nY = F\r\n" +
+            "LB = Tab\r\nRB = Q, E\r\nLS = Shift\r\nRS = Mouse3, H\r\nMenu = Esc\r\nView = V\r\nDpadUp = Up\r\nDpadDown = Down\r\nDpadLeft = Left\r\nDpadRight = Right\r\n" +
+            "LookUp = I\r\nLookDown = K\r\nLookLeft = J\r\nLookRight = L\r\n\r\n" +
+            "[차량]\r\nRT = W\r\nMoveUp = LShift\r\nMoveDown = LCtrl\r\nLB = Tab\r\nB = Space\r\nX = R\r\n\r\n" +
+            "[비행]\r\nRT = Mouse1, C\r\nLT = Mouse2, Z\r\nMoveUp = W\r\nMoveDown = S\r\nRB = Q, E\r\nLB = Tab\r\n",
+            new UTF8Encoding(false));
     }
 
-    static string ReadResourceText(string name) {
-        using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name)) {
-            if (s == null) return null;
-            using (var r = new StreamReader(s, Encoding.UTF8)) return r.ReadToEnd();
-        }
-    }
-
+    /// 예전 마우스 DLL이 있으면 끔 (larp 자체 기능과 겹치지 않게).
     public static void DisableOldDll() {
         try {
-            if (!File.Exists(OldDll)) return;
-            string off = OldDll + ".off";
+            if (!File.Exists(Dll)) return;
+            string off = Dll + ".off";
             if (File.Exists(off)) File.Delete(off);
-            File.Move(OldDll, off);
+            File.Move(Dll, off);
         } catch { }
     }
 
-    static string ReadFileValue(string path, string key, string def) {
+    static string Value(string key, string def) {
         try {
-            if (File.Exists(path))
-                foreach (string line in File.ReadAllLines(path, Encoding.UTF8)) {
+            if (File.Exists(Bindings))
+                foreach (string line in File.ReadAllLines(Bindings, Encoding.UTF8)) {
                     string body = line.Split(';', '#')[0];
                     int eq = body.IndexOf('=');
-                    if (eq > 0 && body.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase))
-                        return body.Substring(eq + 1).Trim();
+                    if (eq > 0 && body.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) return body.Substring(eq + 1).Trim();
                 }
         } catch { }
         return def;
     }
-
-    static void SetFileValue(string path, string key, string value, bool isControls) {
-        if (isControls) EnsureControls(); else EnsureBindings();
-        var lines = new List<string>(File.ReadAllLines(path, Encoding.UTF8));
+    static void SetValue(string key, string value) {
+        if (!File.Exists(Bindings)) WriteDefaultBindings();
+        var lines = new List<string>(File.ReadAllLines(Bindings, Encoding.UTF8));
         bool found = false;
         for (int n = 0; n < lines.Count; n++) {
             string body = lines[n].Split(';', '#')[0];
             int eq = body.IndexOf('=');
-            if (eq > 0 && body.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) {
-                lines[n] = key + " = " + value;
-                found = true;
-                break;
-            }
+            if (eq > 0 && body.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) { lines[n] = key + " = " + value; found = true; break; }
         }
         if (!found) lines.Insert(0, key + " = " + value);
-        File.WriteAllText(path, string.Join("\r\n", lines.ToArray()) + "\r\n", new UTF8Encoding(false));
+        File.WriteAllText(Bindings, string.Join("\r\n", lines) + "\r\n", new UTF8Encoding(false));
     }
 
-    static string Value(string key, string def) { return ReadFileValue(Bindings, key, def); }
-    static void SetValue(string key, string value) { SetFileValue(Bindings, key, value, false); }
-
-    public static bool NativeAim { get { return Value("NativeAim", "1") != "0"; } }
-    public static void SetNativeAim(bool v) { SetValue("NativeAim", v ? "1" : "0"); }
-
-    public static bool MenuMouse { get { return Value("MenuMouse", "1") != "0"; } }
-    public static void SetMenuMouse(bool v) { SetValue("MenuMouse", v ? "1" : "0"); }
-
-    public static bool VehicleAutoCenter { get { return ReadFileValue(Controls, "vehicle_auto_center", "1") != "0"; } }
-    public static void SetVehicleAutoCenter(bool v) { SetFileValue(Controls, "vehicle_auto_center", v ? "1" : "0", true); }
-
-    public static bool KeyboardDriving { get { return ReadFileValue(Controls, "keyboard_driving", "0") == "1"; } }
-    public static void SetKeyboardDriving(bool v) { SetFileValue(Controls, "keyboard_driving", v ? "1" : "0", true); }
-
-    public static bool InvertY {
-        get {
-            string v = Cnf.IsEnhanced ? ReadFileValue(Controls, "invert_y", "0") : Value("InvertY", "0");
-            return v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase);
-        }
-    }
+    /// 감도 (larp 배율, 1.0이 기본).
+    public static float Sens { get {
+        float f;
+        if (OldLook) return float.TryParse(OldValue("mouse_sens", "0.0015"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f > 0 ? f / OldBaseSens : 1.0f;
+        return float.TryParse(Value("sensitivity", "1.0"), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out f) && f > 0 ? f : 1.0f; } }
+    public static bool InvertY { get { string v = OldLook ? OldValue("invert_y", "0") : Value("invert_y", "0"); return v == "1" || v.Equals("true", StringComparison.OrdinalIgnoreCase); } }
+    public static void SetSens(float v) {
+        if (OldLook) { WritePrivateProfileString("input", "mouse_sens", (v * OldBaseSens).ToString("0.000000", System.Globalization.CultureInfo.InvariantCulture), OldIni); return; }
+        SetValue("sensitivity", v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture)); }
     public static void SetInvertY(bool v) {
-        if (Cnf.IsEnhanced) SetFileValue(Controls, "invert_y", v ? "1" : "0", true);
-        else SetValue("InvertY", v ? "1" : "0");
+        if (OldLook) { WritePrivateProfileString("input", "invert_y", v ? "1" : "0", OldIni); return; }
+        SetValue("invert_y", v ? "1" : "0"); }
+
+    public static void Set(bool? dualsense, bool? mouse) {
+        bool mo = mouse ?? MouseOn;
+        Conf.Set("mouse", mo ? "1" : "0");
+        if (mo && !OldKeys && !File.Exists(Bindings)) WriteDefaultBindings();
+        if (NeedsDll) PrepareOld(); else DisableOldDll();
     }
 
-    public static string SprintMode { get { return Value("SprintMode", "click").ToLowerInvariant(); } }
-    public static void SetSprintMode(string v) { SetValue("SprintMode", v); }
-
-    /// 감도 배율 (1.0이 기본).
-    public static float Sens {
-        get {
-            float f;
-            if (Cnf.IsEnhanced) {
-                return float.TryParse(ReadFileValue(Controls, "sensitivity", "1.0"), NumberStyles.Float, CultureInfo.InvariantCulture, out f) && f > 0 ? f : 1.0f;
-            }
-            if (NativeAim) {
-                return float.TryParse(Value("AimSensitivity", "0.0015"), NumberStyles.Float, CultureInfo.InvariantCulture, out f) && f > 0 ? f / BaseAimSens : 1.0f;
-            }
-            return float.TryParse(Value("Sensitivity", "0.135"), NumberStyles.Float, CultureInfo.InvariantCulture, out f) && f > 0 ? f / BaseStickSens : 1.0f;
-        }
-    }
-
-    public static void SetSens(float mult) {
-        if (Cnf.IsEnhanced) {
-            if (mult < 0.1f) mult = 0.1f;
-            if (mult > 5.0f) mult = 5.0f;
-            SetFileValue(Controls, "sensitivity", mult.ToString("0.##", CultureInfo.InvariantCulture), true);
-            return;
-        }
-        if (NativeAim) {
-            float raw = mult * BaseAimSens;
-            if (raw < 0.00005f) raw = 0.00005f;
-            if (raw > 0.05f) raw = 0.05f;
-            SetValue("AimSensitivity", raw.ToString("0.######", CultureInfo.InvariantCulture));
-        } else {
-            float raw = mult * BaseStickSens;
-            if (raw < 0.01f) raw = 0.01f;
-            if (raw > 2.0f) raw = 2.0f;
-            SetValue("Sensitivity", raw.ToString("0.####", CultureInfo.InvariantCulture));
-        }
-    }
-
-    public static void SetMouseOn(bool on) {
-        Conf.Set("mouse", on ? "1" : "0");
-        if (Cnf.IsEnhanced) {
-            if (on) EnsureControls();
-            if (File.Exists(Controls) && ReadFileValue(Controls, "enabled", "") != "") {
-                SetFileValue(Controls, "enabled", on ? "1" : "0", true);
-            }
-        } else if (on) {
-            EnsureBindings();
-        }
-        DisableOldDll();
+    /// larp의 기본 키 그대로 (gamingwithhomie판 docs/controls.example.ini).
+    public static void WriteDefaultBindings() {
+        File.WriteAllText(Bindings,
+            "; 스까런처 키보드·마우스 키 (larp 자체 기능, gamingwithhomie판 controls.ini 형식).\r\n" +
+            "; 게임 안 F4 → 키 배치에서도 바꿀 수 있고, 바꾸면 바로 적용됩니다. [ ]로 감도.\r\n" +
+            "; 마우스: 왼쪽 = 사격·가속(RT), 오른쪽 = 조준·브레이크(LT), 휠 누르기 = RS, 옆 버튼 4/5 = LB/RB, 휠 = 무기 넘기기.\r\n" +
+            "sensitivity = 1.0\r\ninvert_y = 0\r\nwheel_invert = 0\r\nvehicle_auto_center = 1\r\n\r\n" +
+            "; 이동 (왼쪽 스틱)\r\nmove_up = W\r\nmove_down = S\r\nmove_left = A\r\nmove_right = D\r\n\r\n" +
+            "; 동작\r\nsprint = SHIFT\r\nconfirm = ENTER\r\njump = SPACE\r\nreload = R\r\ncancel = BACKSPACE\r\nenter_vehicle = F\r\ninteract = E\r\n" +
+            "weapon_wheel = TAB\r\ncover = Q\r\ncrouch = CTRL\r\nlook_behind = C\r\nview = V\r\nmenu = ESC\r\npause = P\r\nmap = M\r\n\r\n" +
+            "; 키보드로 조준·사격 (마우스 오른쪽·왼쪽과 같이)\r\naim_key = Z\r\nshoot_key = X\r\n\r\n" +
+            "; 십자키\r\ndpad_up = UP\r\ndpad_down = DOWN\r\ndpad_left = LEFT\r\ndpad_right = RIGHT\r\n",
+            new UTF8Encoding(false));
     }
 }
 
-/// 내장 리소스 관리: 실행 시에는 빠진 파일만 채우고 기존 larp.exe/SDL3.dll/설정을 절대 덮어쓰지 않음.
-public static class Bundled {
+/// 그래픽카드: 엔비디아면 larp.exe(스까런처판), 라데온이면 larp-amd.exe(AMD판을 합친 스까런처판).
+/// launcher.ini의 gpu = auto(자동 감지) | nvidia | amd.
+static class Gpu {
+    static string detected;
+    /// 설치된 그래픽카드: "nvidia", "amd" 또는 "" (드라이버 등록 정보의 제조사 번호: 10DE 엔비디아, 1002 AMD).
+    /// 둘 다 있으면(내장 라데온 + 엔비디아 등) 엔비디아.
+    public static string Detected {
+        get {
+            if (detected != null) return detected;
+            bool nv = false, amd = false;
+            try {
+                using (var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")) {
+                    if (cls != null)
+                        foreach (string sub in cls.GetSubKeyNames())
+                            try {
+                                using (var k = cls.OpenSubKey(sub)) {
+                                    string id = (k == null ? null : k.GetValue("MatchingDeviceId") as string) ?? "";
+                                    id = id.ToLowerInvariant();
+                                    if (id.Contains("ven_10de")) nv = true;
+                                    if (id.Contains("ven_1002")) amd = true;
+                                }
+                            } catch { }
+                }
+            } catch { }
+            detected = nv ? "nvidia" : amd ? "amd" : "";
+            return detected;
+        }
+    }
+    public static string Choice { get { return Conf.Get("gpu", "auto"); } }
+    public static bool Amd { get { string c = Choice; return c == "amd" || (c != "nvidia" && Detected == "amd"); } }
+    public static string Name(string g) { return g == "amd" ? "라데온 (AMD)" : g == "nvidia" ? "엔비디아" : "알 수 없음"; }
+}
+
+/// 빌드 폴더의 셰이더 캐시: cache\shaders와 cache\pipelines\blobs-* (DelusionFix가 새 버전에서 새로 만들라고 하는 것).
+static class ShaderCache {
+    static List<string> Dirs(string folder) {
+        var dirs = new List<string>();
+        string cache = Path.Combine(folder, "cache");
+        string sh = Path.Combine(cache, "shaders");
+        if (Directory.Exists(sh)) dirs.Add(sh);
+        string pl = Path.Combine(cache, "pipelines");
+        if (Directory.Exists(pl)) dirs.AddRange(Directory.GetDirectories(pl, "blobs-*"));
+        return dirs;
+    }
+    public static long SizeMb(string folder) {
+        long n = 0;
+        try { foreach (string d in Dirs(folder)) foreach (string f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) n += new FileInfo(f).Length; } catch { }
+        return n / (1024 * 1024);
+    }
+    /// 지우고, 실패하면 그 이유 (null: 다 지움).
+    public static string Reset(string folder) {
+        string err = null;
+        foreach (string d in Dirs(folder)) { try { Directory.Delete(d, true); } catch (Exception e) { err = e.Message; } }
+        return err;
+    }
+}
+
+static class Bundled {
     static Stream Res(string name) { return Assembly.GetExecutingAssembly().GetManifestResourceStream(name); }
 
     static bool Same(string path, Stream s) {
@@ -688,77 +484,242 @@ public static class Bundled {
         }
     }
 
-    public static bool ExtractIfMissing(string resName, string destPath) {
-        if (File.Exists(destPath)) return false;
-        using (var s = Res(resName)) {
-            if (s == null) return false;
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
-            using (var f = File.Create(destPath)) s.CopyTo(f);
-            return true;
-        }
+    /// 부속 파일(DLSS, FSR, 스트림라인, D3D12, 셰이더 교체, VC 런타임)이 다 있는지.
+    static bool RuntimeOk(string bin) {
+        foreach (string f in new[] { @"dlss\nvngx_dlss.dll", @"fsr\amd_fidelityfx_loader_dx12.dll", @"D3D12\D3D12Core.dll", "msvcp140.dll", "vcruntime140.dll", @"streamline\sl.interposer.dll" })
+            if (!File.Exists(Path.Combine(bin, f))) return false;
+        return Directory.Exists(Path.Combine(bin, "shader-replace"));
     }
 
-    public static void ExtractOverwrite(string resName, string destPath, bool backup) {
-        using (var s = Res(resName)) {
-            if (s == null) return;
-            if (Same(destPath, s)) return;
-            if (backup && File.Exists(destPath)) {
-                string bakPath = destPath + ".bak-" + DateTime.Now.ToString("yyyyMMdd-HHmmss");
-                File.Copy(destPath, bakPath, true);
-            }
-            s.Position = 0;
-            Directory.CreateDirectory(Path.GetDirectoryName(destPath));
-            using (var f = File.Create(destPath)) s.CopyTo(f);
-        }
-    }
-
-    public static void Runtime(string folder, bool overwriteAll) {
+    /// 들어 있는 부속 파일 묶음을 `folder`에 풉니다 (`all`: 있는 파일도 다시).
+    static void Runtime(string folder, bool all) {
         using (var s = Res("cnf-runtime.zip")) {
             if (s == null) return;
             using (var a = new System.IO.Compression.ZipArchive(s, System.IO.Compression.ZipArchiveMode.Read))
                 foreach (var e in a.Entries) {
                     if (e.FullName.EndsWith("/")) continue;
                     string to = Path.Combine(folder, e.FullName.Replace('/', Path.DirectorySeparatorChar));
-                    if (!overwriteAll && File.Exists(to)) continue;
+                    if (!all && File.Exists(to) && Same(to, e)) continue;
                     Directory.CreateDirectory(Path.GetDirectoryName(to));
                     using (var src = e.Open()) using (var dst = File.Create(to)) src.CopyTo(dst);
                 }
         }
     }
 
-    /// 실행 시 호출: 빠진 파일만 복구하며, 기존 larp.exe / SDL3.dll / options.ini / BUILD.txt를 절대 덮어쓰지 않음.
-    public static void EnsureMissing(string folder) {
-        string bin = Path.Combine(folder, "bin");
-        Directory.CreateDirectory(bin);
-        Runtime(folder, false);
-        bool wroteLarp = ExtractIfMissing("larp.exe", Path.Combine(bin, "larp.exe"));
-        ExtractIfMissing("SDL3.dll", Path.Combine(bin, "SDL3.dll"));
-        ExtractIfMissing("options.ini", Path.Combine(folder, "options.ini"));
-        if (wroteLarp) ExtractIfMissing("BUILD.txt", Path.Combine(folder, "BUILD.txt"));
-        ExtractIfMissing("trainer-lists.txt", Path.Combine(folder, "trainer-lists.txt"));
-        ExtractIfMissing("trainer-sites.txt", Path.Combine(folder, "trainer-sites.txt"));
+    public static void Install(string folder) { Install(folder, false); }
+
+    /// menyoo 트레이너 (joeplenty/menyoo-dx12, 스까런처판: F4, 차량 즐겨찾기). dxgi.dll·주소표·이름표는
+    /// 늘 새것으로, 설정·즐겨찾기 등 나머지는 없을 때만 넣습니다.
+    static void Menyoo(string bin, bool on) {
+        string dll = Path.Combine(bin, "dxgi.dll"), off = dll + ".off";
+        if (!on) {
+            if (File.Exists(dll)) { if (File.Exists(off)) File.Delete(off); File.Move(dll, off); }
+            return;
+        }
+        if (File.Exists(off) && !File.Exists(dll)) File.Delete(off);
+        using (var s = Res("menyoo.zip")) {
+            if (s == null) return;
+            using (var a = new System.IO.Compression.ZipArchive(s, System.IO.Compression.ZipArchiveMode.Read))
+                foreach (var e in a.Entries) {
+                    if (e.FullName.EndsWith("/")) continue;
+                    string to = Path.Combine(bin, e.FullName.Replace('/', Path.DirectorySeparatorChar));
+                    bool fresh = e.FullName == "dxgi.dll" || e.Name == "rvas.json" || e.Name == "names.json" || e.Name == "ko-KR.json"
+                        // 설정은 스까런처판 모양(예전 F4 메뉴, 한국어)이 아니면 한 번 바꿔 넣음 (그 뒤로는 그대로).
+                        || (e.Name == "menyooConfig.ini" && File.Exists(to) && !File.ReadAllText(to).Contains("skka-style 4"));
+                    if (File.Exists(to) && (!fresh || Same(to, e))) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    using (var src = e.Open()) using (var dst = File.Create(to)) src.CopyTo(dst);
+                }
+        }
+        // 자동 날씨 설정: menyoo가 읽음 (menyooStuff\skka-weather.ini).
+        try {
+            string w = Path.Combine(Path.Combine(bin, "menyooStuff"), "skka-weather.ini");
+            Directory.CreateDirectory(Path.GetDirectoryName(w));
+            string body = "# 스까런처가 쓰는 파일입니다. 런처 '게임 시작' 탭 → 자동 날씨에서 바꾸세요.\r\n"
+                + "enabled = " + Conf.Get("weather", "0") + "\r\n"
+                + "interval_min = " + Conf.Get("weather-freq", "12") + "\r\n"
+                + "rain = " + Conf.Get("weather-rain", "1") + "\r\n"
+                + "rare = " + Conf.Get("weather-rare", "1") + "\r\n";
+            if (!File.Exists(w) || File.ReadAllText(w) != body) File.WriteAllText(w, body);
+        } catch { }
+        // 한국어만: 다른 언어 파일(es-ES, fr-FR, pt-BR 등)은 지움.
+        string langs = Path.Combine(Path.Combine(bin, "menyooStuff"), "languages");
+        if (Directory.Exists(langs))
+            foreach (string f in Directory.GetFiles(langs, "*.json"))
+                if (!Path.GetFileName(f).Equals("ko-KR.json", StringComparison.OrdinalIgnoreCase)) { try { File.Delete(f); } catch { } }
     }
 
-    /// 명시적 초기화: 기존 larp.exe/SDL3.dll 백업 후 내장 신버전으로 교체.
-    public static void ResetToBundled(string folder) {
-        string bin = Path.Combine(folder, "bin");
-        Directory.CreateDirectory(bin);
-        Runtime(folder, true);
-        ExtractOverwrite("larp.exe", Path.Combine(bin, "larp.exe"), true);
-        ExtractOverwrite("SDL3.dll", Path.Combine(bin, "SDL3.dll"), true);
-        ExtractOverwrite("BUILD.txt", Path.Combine(folder, "BUILD.txt"), false);
-        ExtractOverwrite("trainer-lists.txt", Path.Combine(folder, "trainer-lists.txt"), false);
-        ExtractOverwrite("trainer-sites.txt", Path.Combine(folder, "trainer-sites.txt"), false);
-        ExtractIfMissing("options.ini", Path.Combine(folder, "options.ini"));
-        ExtractIfMissing("bindings.ini", Path.Combine(folder, "bindings.ini"));
-        ExtractIfMissing("controls.example.ini", Path.Combine(folder, "controls.ini"));
+    static bool Same(string path, System.IO.Compression.ZipArchiveEntry e) {
+        if (new FileInfo(path).Length != e.Length) return false;
+        using (var a = e.Open()) using (var b = File.OpenRead(path)) {
+            var x = new byte[65536]; var y = new byte[65536];
+            while (true) {
+                int n = 0; while (n < x.Length) { int r = a.Read(x, n, x.Length - n); if (r == 0) break; n += r; }
+                int m = b.Read(y, 0, n);
+                if (m != n) return false;
+                for (int i = 0; i < n; i++) if (x[i] != y[i]) return false;
+                if (n < x.Length) return true;
+            }
+        }
     }
-
-    public static void Install(string folder) { EnsureMissing(folder); }
 
     public static void Install(string folder, bool repair) {
-        if (repair) ResetToBundled(folder);
-        else EnsureMissing(folder);
+        string bin = Path.Combine(folder, "bin");
+        Directory.CreateDirectory(bin);
+        // 스까 상황별 키보드·마우스: 켰을 때만 입력 DLL(bin\\xinput1_4.dll)을 넣고, 껐으면 스까런처 DLL을 .off로.
+        string xin = Path.Combine(bin, "xinput1_4.dll");
+        if (Input.MouseOn) {
+            using (var s = Res("xinput1_4.dll")) {
+                if (s != null && !Same(xin, s)) { s.Position = 0; using (var f = File.Create(xin)) s.CopyTo(f); }
+            }
+            try { Input.PrepareOld(); } catch { }
+        } else {
+            try {
+                if (File.Exists(xin) && Encoding.ASCII.GetString(File.ReadAllBytes(xin)).Contains("skka-input.ini")) {
+                    if (File.Exists(xin + ".off")) File.Delete(xin + ".off");
+                    File.Move(xin, xin + ".off");
+                }
+            } catch { }
+        }
+        // F4 치트 = menyoo (bin\\dxgi.dll + bin\\menyooStuff). 끄면 dxgi.dll을 .off로.
+        try { Menyoo(bin, Conf.Get("cheats", "1") == "1"); } catch { }
+    }
+}
+
+/// 빌드에 안 들어 있는 DLSS·스트림라인(DLSS 프레임 생성)·FSR 파일: 빌드의 configure.cmd가 받는 것과 같은 것을
+/// NVIDIA·AMD 공식 GitHub에서 받아 SHA-256을 확인하고 bin\dlss, bin\streamline, bin\fsr에 넣습니다 (관리자 권한 필요 없음).
+static class Libraries {
+    public sealed class Set {
+        public string Name, What, Size, Base, Archive, ArchiveSha, Inside;
+        public string[][] Files;   // { 파일 이름, SHA-256 (압축 안 파일은 "") }
+    }
+
+    public static readonly Set[] Sets = {
+        // DelusionFix 1.5부터 배포판에 없는 기본 실행 파일 (configure.cmd가 받던 것).
+        new Set { Name = "D3D12", What = "DirectX 12 Agility SDK (게임 실행에 필요)", Size = "약 33MB",
+            Archive = "https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.d3d12/1.620.2/microsoft.direct3d.d3d12.1.620.2.nupkg",
+            ArchiveSha = "70489669c2bbeaf318b62d72b0ac3e753d521387bfc848c9763791c4e920bfcc", Inside = "build/native/bin/x64/",
+            Files = new[] { new[] { "D3D12Core.dll", "" }, new[] { "d3d12SDKLayers.dll", "" } } },
+        new Set { Name = ".", What = "SDL3 (패드·듀얼센스 인식)", Size = "약 1MB",
+            Archive = "https://github.com/libsdl-org/SDL/releases/download/release-3.4.0/SDL3-3.4.0-win32-x64.zip",
+            ArchiveSha = "fdb00563e2a17e7125681da0e8b06afcc7e0ef7ab73b7edcd8f2f7bd0ae73d3e", Inside = "",
+            Files = new[] { new[] { "SDL3.dll", "" } } },
+        new Set { Name = "dlss", What = "NVIDIA DLSS (RTX 카드 업스케일, 레이 리컨스트럭션)", Size = "약 107MB",
+            Base = "https://github.com/NVIDIA/DLSS/raw/9981c6350dc58c0ce21f024fd65e31e851c31689/lib/Windows_x86_64/rel",
+            Files = new[] { new[] { "nvngx_dlss.dll", "d00b5b0ab29c3ca101b70c3a5ecb3a01b7ef33766a3383a28a18623083e6123e" },
+                // 레이 리컨스트럭션 (DLSS RR, dilih·DelusionFix의 upscaler = dlss-rr)
+                new[] { "nvngx_dlssd.dll", "b49435ae346f227feafe7bbe937d88277ea0ee7323975ec06488f377fdb46cee" } } },
+        new Set { Name = "streamline", What = "NVIDIA 스트림라인 (DLSS 프레임 생성, RTX 40·50)", Size = "압축 276MB 중 10MB",
+            Archive = "https://github.com/NVIDIA-RTX/Streamline/releases/download/v2.14.16/streamline-sdk-v2.14.16.zip",
+            ArchiveSha = "32041e51db0cab709a271b72a352281b690c2abbd669a827809401a5dd23956b", Inside = "bin/x64/",
+            Files = new[] { new[] { "sl.interposer.dll", "" }, new[] { "sl.common.dll", "" }, new[] { "sl.dlss_g.dll", "" }, new[] { "sl.reflex.dll", "" }, new[] { "sl.pcl.dll", "" }, new[] { "nvngx_dlssg.dll", "" } } },
+        new Set { Name = "fsr", What = "AMD FSR (업스케일·프레임 생성, 모든 카드)", Size = "약 84MB",
+            Base = "https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/raw/7539ae8b6568ad29ed78a753404351daf3b5cca7/Kits/FidelityFX/signedbin",
+            Files = new[] {
+                new[] { "amd_fidelityfx_loader_dx12.dll", "e2191d3c0828be45eb8affd4e3ec0378f2293adc345b772a7170edcf3b021ecb" },
+                new[] { "amd_fidelityfx_upscaler_dx12.dll", "aad4fccccb29084a655f9a4f9f613bd22c8c03fb4a0f8840148cc6543b4ccace" },
+                new[] { "amd_fidelityfx_framegeneration_dx12.dll", "e6843252f58b0341a0d80f6a20bc0d840643ee95bc48c22cac08745344577bb6" } } },
+    };
+
+    public static List<string> Missing(string bin, Set s) {
+        var m = new List<string>();
+        foreach (var f in s.Files) if (!File.Exists(Path.Combine(Path.Combine(bin, s.Name), f[0]))) m.Add(f[0]);
+        return m;
+    }
+
+    public static List<Set> MissingSets(string bin) {
+        var l = new List<Set>();
+        foreach (var s in Sets) if (Missing(bin, s).Count > 0) l.Add(s);
+        return l;
+    }
+
+    static string Sha(string file) {
+        using (var h = System.Security.Cryptography.SHA256.Create()) using (var f = File.OpenRead(file))
+            return BitConverter.ToString(h.ComputeHash(f)).Replace("-", "").ToLowerInvariant();
+    }
+
+    static void Fetch(string url, string to, Action<string> say, string label) {
+        System.Net.ServicePointManager.SecurityProtocol = (System.Net.SecurityProtocolType)3072; // TLS 1.2
+        using (var w = new System.Net.WebClient()) {
+            var done = new System.Threading.ManualResetEvent(false);
+            Exception error = null;
+            int last = -1;
+            w.DownloadProgressChanged += delegate(object o, System.Net.DownloadProgressChangedEventArgs e) {
+                if (e.ProgressPercentage != last) { last = e.ProgressPercentage; say(label + " 받는 중... " + e.ProgressPercentage + "%"); }
+            };
+            w.DownloadFileCompleted += delegate(object o, System.ComponentModel.AsyncCompletedEventArgs e) { error = e.Error; done.Set(); };
+            w.DownloadFileAsync(new Uri(url), to);
+            done.WaitOne();
+            if (error != null) throw error;
+        }
+    }
+
+    /// 빠진 파일을 받습니다 (`say`: 진행 상황). 실패하면 예외.
+    public static void Download(string bin, Set s, Action<string> say) {
+        string dir = Path.Combine(bin, s.Name);
+        Directory.CreateDirectory(dir);
+        var missing = Missing(bin, s);
+        if (missing.Count == 0) return;
+        if (s.Archive != null) {
+            string part = Path.Combine(dir, "archive.part");
+            Fetch(s.Archive, part, say, s.What);
+            if (Sha(part) != s.ArchiveSha) { File.Delete(part); throw new Exception(s.What + ": 받은 압축이 원래 파일과 다릅니다 (SHA-256)."); }
+            try {
+                using (var z = System.IO.Compression.ZipFile.OpenRead(part))
+                    foreach (string f in missing) {
+                        System.IO.Compression.ZipArchiveEntry entry = null;
+                        foreach (var e in z.Entries) if (e.FullName == s.Inside + f) { entry = e; break; }
+                        if (entry == null) throw new Exception(s.What + ": 압축 안에 " + f + "가 없습니다.");
+                        System.IO.Compression.ZipFileExtensions.ExtractToFile(entry, Path.Combine(dir, f), true);
+                    }
+            } finally { try { File.Delete(part); } catch { } }
+        } else {
+            foreach (var f in s.Files) {
+                if (!missing.Contains(f[0])) continue;
+                string part = Path.Combine(dir, f[0] + ".part");
+                Fetch(s.Base + "/" + f[0], part, say, f[0]);
+                if (Sha(part) != f[1]) { File.Delete(part); throw new Exception(f[0] + ": 받은 파일이 원래 파일과 다릅니다 (SHA-256)."); }
+                string to = Path.Combine(dir, f[0]);
+                if (File.Exists(to)) File.Delete(to);
+                File.Move(part, to);
+            }
+        }
+    }
+}
+
+/// 빌드 폴더의 options.ini (DelusionFix의 configure.cmd가 쓰는 파일): `key = value`, `;`·`#`은 주석.
+static class BuildOptions {
+    static string File_(string folder) { return Path.Combine(folder, "options.ini"); }
+    public static string Get(string folder, string key, string otherwise) {
+        try {
+            foreach (string raw in File.ReadAllLines(File_(folder), Encoding.UTF8)) {
+                string l = raw; int c = l.IndexOfAny(new[] { ';', '#' }); if (c >= 0) l = l.Substring(0, c);
+                int eq = l.IndexOf('=');
+                if (eq > 0 && l.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) return l.Substring(eq + 1).Trim();
+            }
+        } catch { }
+        return otherwise;
+    }
+    public static void Set(string folder, string key, string value) {
+        var lines = new List<string>(File.Exists(File_(folder)) ? File.ReadAllLines(File_(folder), Encoding.UTF8) : new string[0]);
+        bool done = false;
+        for (int i = 0; i < lines.Count; i++) {
+            string l = lines[i]; int eq = l.IndexOf('=');
+            if (!l.TrimStart().StartsWith(";") && !l.TrimStart().StartsWith("#") && eq > 0 && l.Substring(0, eq).Trim().Equals(key, StringComparison.OrdinalIgnoreCase)) { lines[i] = key + " = " + value; done = true; }
+        }
+        if (!done) lines.Add(key + " = " + value);
+        File.WriteAllLines(File_(folder), lines.ToArray(), new UTF8Encoding(false));
+    }
+    /// licenses (none, all, ultimate, vcp, 쉼표로 여럿) → LARP_OWNED의 스토어 id.
+    public static string OwnedIds(string folder) {
+        string v = Get(folder, "licenses", "none").ToLowerInvariant();
+        var ids = new List<string>();
+        foreach (string n in v == "all" ? new[] { "ultimate", "vcp" } : v.Split(',')) {
+            string k = n.Trim();
+            if (k == "ultimate" && !ids.Contains("9PN4LLBR8RCH")) ids.Add("9PN4LLBR8RCH");
+            if (k == "vcp" && !ids.Contains("9PLVSSH8849X")) ids.Add("9PLVSSH8849X");
+        }
+        return string.Join(",", ids.ToArray());
     }
 }
 
@@ -784,7 +745,8 @@ sealed class SettingsFile {
             using (var r = new StreamReader(s, Encoding.UTF8)) text = r.ReadToEnd();
         }
         text = text.Replace("\r\n", "\n");
-        if (!Regex.IsMatch(text, @"(?m)^\s*resolution\s*=")) {
+        // 예전 larp가 만든 settings.ini(와 런처의 틀)에는 해상도 줄이 없어서 [picture] 맨 앞에 넣음 (larp가 읽는 그대로).
+        if (!System.Text.RegularExpressions.Regex.IsMatch(text, @"(?m)^\s*resolution\s*=")) {
             int at = text.IndexOf("[picture]\n");
             string block = "\n; Resolution. Output size the title renders at: its window, its back buffers and the targets sized from the output (the render size is a part of it).\n"
                 + "; Values: default, 3840x2160, 2560x1440, 1920x1080, 1664x936, 1280x720. Takes effect at the next start: the title makes its window and back buffers at this size once, at start. LARP_RESOLUTION wins over it.\n"
@@ -808,14 +770,20 @@ sealed class SettingsFile {
                 else if (o.English == null) o.English = c;
             }
             if (o.Values.Count == 0) o.Values.Add("default");
+            // DLSS 레이 리컨스트럭션: 예전 빌드가 만든 설정 파일에는 없어도 고를 수 있게 (dilih·DelusionFix가 앎).
+            if (o.Key == "upscaler" && o.Values.Contains("dlss") && !o.Values.Contains("dlss-rr")) o.Values.Insert(o.Values.IndexOf("dlss") + 1, "dlss-rr");
+            // MVFG: DelusionFix 자체 프레임 생성 (모든 그래픽카드, 2~4배). 예전 설정 파일에는 없어도 고를 수 있게.
+            if (o.Key == "frame_generator" && o.Values.Contains("fsr") && !o.Values.Contains("mvfg")) o.Values.Insert(o.Values.IndexOf("fsr") + 1, "mvfg");
             if (!o.Values.Contains(o.Value)) o.Values.Add(o.Value);
             Options.Add(o);
             comments.Clear();
         }
     }
 
+    /// "default, 0 to 30." → default, 0, 1, ..., 30.
     static List<string> ParseValues(string list) {
         var all = new List<string>();
+        // "default, a, b. Takes effect at once. ..." → 값 목록은 첫 ". " 앞까지 (0.25 같은 소수는 그대로).
         string only = list.Trim();
         int stop = only.IndexOf(". ");
         if (stop >= 0) only = only.Substring(0, stop);
@@ -842,31 +810,32 @@ sealed class SettingsFile {
     }
 }
 
-/// 화면 크기: 16:9 해상도 및 DelusionFix 21:9(3440x1440) 지원.
-public static class ScreenSize {
-    public sealed class Item { public string Id, Label, Resolution; public bool Header, EnhancedOnly; }
+/// 화면 크기: 게임 해상도(16:9 다섯 가지, settings.ini의 resolution = F10 메뉴와 같은 값)와
+/// 스까런처의 넓은 화면(LARP_ASPECT, 1440줄)을 목록 하나로.
+static class ScreenSize {
+    public sealed class Item { public string Id, Label, Aspect, Resolution; public bool Header; }
 
     public static readonly Item[] All = {
         new Item { Header = true, Label = "── 자동 ──" },
-        new Item { Id = "default", Label = "게임 기본값", Resolution = "default" },
+        new Item { Id = "default", Label = "게임 기본값", Aspect = "16:9", Resolution = "default" },
         new Item { Header = true, Label = "── 16:9 ──" },
-        new Item { Id = "3840x2160", Label = "3840x2160 (4K)", Resolution = "3840x2160" },
-        new Item { Id = "2560x1440", Label = "2560x1440", Resolution = "2560x1440" },
-        new Item { Id = "1920x1080", Label = "1920x1080", Resolution = "1920x1080" },
-        new Item { Id = "1664x936", Label = "1664x936", Resolution = "1664x936" },
-        new Item { Id = "1280x720", Label = "1280x720", Resolution = "1280x720" },
-        new Item { Header = true, Label = "── 21:9 (DelusionFix) ──", EnhancedOnly = true },
-        new Item { Id = "3440x1440", Label = "3440x1440 (21:9 와이드)", Resolution = "3440x1440", EnhancedOnly = true },
+        new Item { Id = "3840x2160", Label = "3840x2160 (4K)", Aspect = "16:9", Resolution = "3840x2160" },
+        new Item { Id = "2560x1440", Label = "2560x1440", Aspect = "16:9", Resolution = "2560x1440" },
+        new Item { Id = "1920x1080", Label = "1920x1080", Aspect = "16:9", Resolution = "1920x1080" },
+        new Item { Id = "1664x936", Label = "1664x936", Aspect = "16:9", Resolution = "1664x936" },
+        new Item { Id = "1280x720", Label = "1280x720", Aspect = "16:9", Resolution = "1280x720" },
     };
 
     public static Item Find(string id) { foreach (var i in All) if (!i.Header && i.Id == id) return i; return null; }
 
+    /// 모니터(주 화면)의 실제 크기.
     public static Size Monitor { get { return Screen.PrimaryScreen.Bounds.Size; } }
 
+    /// 모니터에 맞는 항목.
     public static Item Recommended() {
         Size m = Monitor;
         if (m.Width <= 0 || m.Height <= 0) return Find("default");
-        if (Cnf.Ok && Cnf.IsEnhanced && (double)m.Width / m.Height >= 2.1 && m.Width >= 3440) return Find("3440x1440");
+        double r = (double)m.Width / m.Height;
         foreach (string id in new[] { "3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720" }) {
             var i = Find(id);
             if (int.Parse(id.Split('x')[1]) <= m.Height) return i;
@@ -879,35 +848,25 @@ public static class ScreenSize {
         return null;
     }
 
+    /// 지금 고른 항목: 넓은 화면이면 그 비율, 아니면 settings.ini의 해상도.
     public static Item Current() {
         string res = "default";
-        try {
-            var o = ResolutionOption(new SettingsFile(Cnf.SettingsIni));
-            if (o != null) res = o.Value;
-        } catch { }
-        if (res == "default" && Cnf.Ok) {
-            try {
-                string optRes = OptionsIni.Get(Cnf.Folder, "resolution", "default");
-                if (optRes.Length > 0 && optRes != "default") res = optRes;
-            } catch { }
-        }
+        try { var o = ResolutionOption(new SettingsFile(Cnf.SettingsIni)); if (o != null) res = o.Value; } catch { }
         return Find(res) ?? Find("default");
     }
 
     public static void Pick(Item item) {
-        Conf.Set("aspect", item.Resolution == "3440x1440" ? "21:9" : "16:9");
+        Conf.Set("aspect", item.Aspect);
         Conf.Set("screen-picked", "1");
         var f = new SettingsFile(Cnf.SettingsIni);
         var o = ResolutionOption(f);
         if (o != null && o.Value != item.Resolution) { o.Value = item.Resolution; f.Save(); }
-        if (Cnf.Ok) {
-            // options.ps1는 16:9 해상도 목록만 허용하므로 3440x1440일 때는 options.ini를 default로 유지
-            try { OptionsIni.Set(Cnf.Folder, "resolution", item.Resolution == "3440x1440" ? "default" : item.Resolution); } catch { }
-        }
     }
 
+    /// 처음 한 번: 아무것도 정한 적 없으면 모니터에 맞는 항목으로.
     public static void FirstTime() {
         if (Conf.Get("screen-picked", "0") == "1") return;
+        if (Conf.Get("aspect", "") != "") { Conf.Set("screen-picked", "1"); return; }
         try {
             var cur = Current();
             if (cur.Id == "default") Pick(Recommended()); else Conf.Set("screen-picked", "1");
@@ -922,6 +881,7 @@ static class SaveSources {
     public static List<Source> Known() {
         string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         var list = new List<Source>();
+        // 스까폭스: 설치할 때 고른 데이터 폴더.
         string mixfox = Path.Combine(local, "darner-fox");
         try {
             using (var k = Registry.CurrentUser.OpenSubKey(@"Software\MixFox")) {
@@ -938,6 +898,7 @@ static class SaveSources {
         return list;
     }
 
+    /// 어떤 폴더를 골라도 그 안의 세이브 폴더(7952987A\saves)를 찾습니다.
     public static string SavesIn(string dir) {
         if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return null;
         string[] tries = {
@@ -947,6 +908,7 @@ static class SaveSources {
         };
         foreach (string t in tries) if (HasSaves(t)) return t;
         if (HasSaves(dir)) return dir;
+        // 사용자 폴더(0009...)나 그 안의 세이브 폴더를 골랐을 때: 위로 올라가며 saves를 찾음.
         string up = dir;
         for (int i = 0; i < 3 && up != null; i++) {
             up = Path.GetDirectoryName(up);
@@ -962,12 +924,14 @@ static class SaveSources {
         return false;
     }
 
+    /// 세이브 폴더의 마지막 저장 시각.
     public static DateTime Newest(string saves) {
         var t = DateTime.MinValue;
         try { foreach (string f in Directory.GetFiles(saves, "*", SearchOption.AllDirectories)) { var w = File.GetLastWriteTime(f); if (w > t) t = w; } } catch { }
         return t;
     }
 
+    /// `from`의 세이브를 CNF로: 지금 CNF 세이브는 save-backups\날짜시각 으로 옮겨 두고 복사.
     public static string Import(string from) {
         string to = Cnf.Saves;
         string backup = null;
@@ -1062,7 +1026,8 @@ sealed class MainForm : Form {
     readonly Panel tabs, body;
     readonly List<Button> tabButtons = new List<Button>();
     readonly Button start;
-    readonly Label sub, foot;
+    readonly Label foot;
+    Label sub;
     string page = "start";
     SettingsFile settings;
 
@@ -1070,30 +1035,31 @@ sealed class MainForm : Form {
 
     public MainForm(string first) {
         s = Ui.Scale(this);
-        Text = "스까런처";
+        Text = Edition.Name;
         try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Theme.Bg; ForeColor = Theme.Text; Font = Ui.Font(10f);
         ClientSize = new Size(P(1000), P(700));
-        MinimumSize = new Size(P(860), P(560));
+        MinimumSize = new Size(P(860), P(620));
 
         var bar = new Panel { Dock = DockStyle.Top, Height = Math.Max(3, P(4)) };
         bar.Paint += delegate(object o, PaintEventArgs e) {
             using (var b = new System.Drawing.Drawing2D.LinearGradientBrush(bar.ClientRectangle, Theme.Pink, Theme.Cyan, 0f)) e.Graphics.FillRectangle(b, bar.ClientRectangle);
         };
         tabs = new Panel { Dock = DockStyle.Left, Width = P(210), BackColor = Theme.Panel };
-        var title = new Label { Text = "스까런처", Font = Ui.Bold(18f), ForeColor = Theme.Pink, AutoSize = true, Location = new Point(P(18), P(18)) };
-        sub = new Label { Text = "larp", Font = Ui.Bold(11f), ForeColor = Theme.Cyan, AutoSize = true, Location = new Point(P(20), P(56)) };
-        tabs.Controls.Add(title); tabs.Controls.Add(sub);
-        string[][] names = { new[] { "start", "게임 시작" }, new[] { "graphics", "그래픽 설정" }, new[] { "saves", "세이브" }, new[] { "pad", "패드·최적화" }, new[] { "paths", "경로" } };
-        int yPos = P(110);
+        var title = new Label { Text = Edition.Name, Font = Ui.Bold(18f), ForeColor = Theme.Pink, AutoSize = true, Location = new Point(P(18), P(18)) };
+        var tagline = new Label { Text = "CNF 기반 빌드 통합 실행기", Font = Ui.Bold(10.5f), ForeColor = Theme.Cyan, AutoSize = true, Location = new Point(P(20), P(54)) };
+        sub = new Label { Text = "", Font = Ui.Font(8.5f), ForeColor = Theme.Muted, AutoSize = false, Size = new Size(P(190), P(34)), Location = new Point(P(20), P(78)) };
+        tabs.Controls.Add(title); tabs.Controls.Add(tagline); tabs.Controls.Add(sub);
+        string[][] names = { new[] { "start", "게임 시작" }, new[] { "graphics", "그래픽 설정" }, new[] { "cheat", "날씨·치트" }, new[] { "saves", "세이브" }, new[] { "pad", "패드·최적화" }, new[] { "etc", "기타 옵션" }, new[] { "paths", "경로" } };
+        int y = P(118);
         foreach (var n in names) {
             string key = n[0];
-            var b = Ui.Button(n[1], 180, 44, Theme.Border, s);
-            b.Location = new Point(P(15), yPos); b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(P(10), 0, 0, 0);
+            var b = Ui.Button(n[1], 180, 40, Theme.Border, s);
+            b.Location = new Point(P(15), y); b.TextAlign = ContentAlignment.MiddleLeft; b.Padding = new Padding(P(10), 0, 0, 0);
             b.Tag = key; b.Click += delegate { ShowPage(key); };
             tabs.Controls.Add(b); tabButtons.Add(b);
-            yPos += P(52);
+            y += P(46);
         }
         start = Ui.Button("게임 시작", 180, 56, Theme.Pink, s);
         start.Font = Ui.Bold(13f);
@@ -1110,80 +1076,164 @@ sealed class MainForm : Form {
         var timer = new Timer { Interval = 2000 };
         timer.Tick += delegate { RefreshFoot(); };
         timer.Start();
+        // 빌드 폴더, 그 안의 파일(larp.exe, 빌드의 런처 exe, series-x.cmd 등), 빌드 zip을 창에 끌어다 놓으면 그 빌드로.
+        AllowDrop = true;
+        DragEnter += delegate(object o, DragEventArgs e) { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+        DragDrop += delegate(object o, DragEventArgs e) {
+            var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+            if (files != null && files.Length > 0) BeginInvoke((Action)delegate { DroppedBuild(files[0]); });
+        };
+        HookDrop(this);
         ShowPage(first ?? (Cnf.Ok && Cnf.GameOk ? "start" : "paths"));
         if (first == null && !Cnf.Ok)
-            Shown += delegate { InstallCnf(true); };
+            Shown += delegate { PickBuild(); };
     }
 
-    void InstallCnf(bool ask) {
-        if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 다시 해 주세요.", "스까런처"); return; }
-        if (!Cnf.Ok) {
-            string to;
-            if (ask) {
-                var r = MessageBox.Show(this, "게임을 실행할 larp가 아직 설치되어 있지 않습니다.\n\n기본 위치에 설치할까요?\n" + Cnf.DefaultFolder
-                    + "\n\n예: 기본 위치에 설치   아니요: 설치할 폴더 직접 고르기 (약 250MB)", "스까런처", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Information);
-                if (r == DialogResult.Cancel) return;
-                to = r == DialogResult.Yes ? Cnf.DefaultFolder : FolderPicker.Pick(this, "larp를 설치할 폴더", Cnf.DefaultFolder);
-            } else {
-                to = FolderPicker.Pick(this, "larp를 설치할 폴더", Cnf.DefaultFolder);
-            }
-            if (to == null) return;
-            Cursor = Cursors.WaitCursor;
-            try {
-                Directory.CreateDirectory(to);
-                Bundled.ResetToBundled(to);
-                Conf.Set("cnf", to);
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "설치했습니다.\n" + to + (Cnf.GameOk ? "" : "\n\n이제 '경로' 탭에서 게임 폴더(game_scarlett_master.exe가 있는 폴더)를 지정해 주세요."), "스까런처");
-            } catch (Exception e) {
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "설치하지 못했습니다: " + e.Message, "스까런처");
-            }
-            ShowPage(Cnf.GameOk ? "start" : "paths");
-            return;
+    /// 끌어다 놓기는 창 안의 모든 칸에서 받습니다 (칸마다 따로 켜야 함).
+    void HookDrop(Control c) {
+        foreach (Control k in c.Controls) {
+            k.AllowDrop = true;
+            k.DragEnter += delegate(object o, DragEventArgs e) { e.Effect = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; };
+            k.DragDrop += delegate(object o, DragEventArgs e) {
+                var files = e.Data.GetData(DataFormats.FileDrop) as string[];
+                if (files != null && files.Length > 0) BeginInvoke((Action)delegate { DroppedBuild(files[0]); });
+            };
+            HookDrop(k);
         }
+    }
 
-        string dir = Cnf.Folder;
-        var mode = MessageBox.Show(this,
-            "CNF/DelusionFix 폴더를 어떻게 고칠까요?\n\n"
-            + "예: 빠진 파일만 복구 (권장 · 현재 larp.exe/SDL3.dll 유지)\n"
-            + "아니요: 런처 내장 DelusionFix(한글·F4판)로 초기화 (기존 exe 백업)\n"
-            + "취소: 아무것도 하지 않음",
-            "스까런처", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-        if (mode == DialogResult.Cancel) return;
+    /// `dir`이나 그 위(세 단계), 그 안(두 단계)에서 bin\larp.exe가 있는 빌드 폴더를 찾습니다.
+    static string FindBuild(string dir) {
+        string up = dir;
+        for (int i = 0; i < 4 && !string.IsNullOrEmpty(up); i++, up = Path.GetDirectoryName(up))
+            if (Cnf.IsCnf(up)) return up;
+        try {
+            foreach (string a in Directory.GetDirectories(dir)) {
+                if (Cnf.IsCnf(a)) return a;
+                foreach (string b in Directory.GetDirectories(a)) if (Cnf.IsCnf(b)) return b;
+            }
+        } catch { }
+        return null;
+    }
 
+    /// 끌어다 놓은 것으로 빌드를 정합니다: 폴더·파일이면 그 빌드 폴더, zip이면 런처 폴더의 builds에 풀어서.
+    void DroppedBuild(string path) {
+        string found = null;
+        try {
+            if (Directory.Exists(path)) found = FindBuild(path);
+            else if (File.Exists(path) && path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)) {
+                found = UnpackBuild(path);
+                if (found == null) return;
+            } else if (File.Exists(path)) found = FindBuild(Path.GetDirectoryName(path));
+        } catch (Exception e) { Cursor = Cursors.Default; MessageBox.Show(this, "열지 못했습니다: " + e.Message, "스까런처"); return; }
+        if (found == null) { MessageBox.Show(this, "larp 빌드를 찾지 못했습니다 (bin\\larp.exe가 있어야 합니다).\n" + path, "스까런처"); return; }
+        Cnf.UseBuild(found);
+        RefreshFoot();
+        ShowPage(Cnf.GameOk ? "start" : "paths");
+        MessageBox.Show(this, "이 빌드로 실행합니다.\n" + Cnf.BuildName + "\n" + found
+            + (Cnf.Running ? "\n\n지금 켜진 게임에는 적용되지 않고 다음 실행부터 적용됩니다." : "")
+            + (File.Exists(Path.Combine(Path.Combine(found, "bin"), "dlss\\nvngx_dlss.dll")) ? "" : "\n\n이 빌드에는 DLSS 등 부속 파일이 아직 없습니다. '게임 시작'을 누르면 스까런처가 받을지 묻습니다 ('경로' 탭에서도 받을 수 있습니다)."), "스까런처");
+    }
+
+    /// 빌드 zip을 풀 곳을 묻고 풀어서 그 빌드 폴더를 돌려줍니다 (취소: null).
+    string UnpackBuild(string zip) {
+        string name = Path.GetFileNameWithoutExtension(zip);
+        string suggested = Path.Combine(Path.Combine(Conf.Dir, "builds"), name);
+        var r = MessageBox.Show(this, "이 빌드 압축을 어디에 풀까요?" + "\n" + Path.GetFileName(zip) + "\n\n"
+            + "예: 기본 위치에 풀기" + "\n" + suggested + "\n\n" + "아니요: 풀 폴더 직접 고르기", "스까런처", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+        if (r == DialogResult.Cancel) return null;
+        string to = suggested;
+        if (r == DialogResult.No) {
+            string parent = FolderPicker.Pick(this, "빌드를 풀 폴더 (그 안에 '" + name + "' 폴더로 풉니다)", Path.GetDirectoryName(zip));
+            if (parent == null) return null;
+            to = Path.Combine(parent, name);
+        }
+        string there = Directory.Exists(to) ? FindBuild(to) : null;
+        if (there != null) {
+            string old = there;
+            string oldName = "";
+            try { string b = Path.Combine(old, "BUILD.txt"); if (File.Exists(b)) oldName = File.ReadAllLines(b)[0].Trim(); } catch { }
+            var o = MessageBox.Show(this, "풀 곳에 이미 빌드가 있습니다." + "\n" + to + (oldName.Length > 0 ? "\n(지금 들어 있는 것: " + oldName + ")" : "") + "\n\n"
+                + "새 압축으로 덮어쓸까요?" + "\n\n"
+                + "예: 덮어쓰기 (세이브, 셰이더 캐시, 받아 둔 DLSS 등 부속 파일, 빌드의 키 파일 bindings.ini와 options.ini는 그대로 둡니다)" + "\n"
+                + "아니요: 덮어쓰지 않고 지금 있는 빌드를 그대로 쓰기", "스까런처", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+            if (o == DialogResult.Cancel) return null;
+            if (o == DialogResult.No) return there;
+            if (Cnf.Running && Cnf.Ok && Cnf.Folder.Equals(there, StringComparison.OrdinalIgnoreCase)) {
+                MessageBox.Show(this, "이 빌드로 게임이 켜져 있어서 덮어쓸 수 없습니다. 게임을 끈 뒤 다시 해 주세요.", "스까런처");
+                return null;
+            }
+        }
         Cursor = Cursors.WaitCursor;
         try {
-            if (mode == DialogResult.Yes) {
-                Bundled.EnsureMissing(dir);
-                if (Cnf.IsEnhanced) Input.EnsureControls(); else Input.EnsureBindings();
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "빠진 파일만 복구했습니다.\n(현재 larp.exe · SDL3.dll · 설정은 유지되었습니다)", "스까런처");
-            } else {
-                Bundled.ResetToBundled(dir);
-                Cursor = Cursors.Default;
-                MessageBox.Show(this, "런처 내장 버전(DelusionFix 1.3.4 한글·F4판)으로 초기화했습니다.\n(기존 larp.exe · SDL3.dll은 .bak으로 백업되었습니다)", "스까런처");
+            Directory.CreateDirectory(to);
+            string root = Path.GetFullPath(to).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+            using (var a = System.IO.Compression.ZipFile.OpenRead(zip)) {
+                // 덮어쓸 때: 버전마다 다른 교체 셰이더는 예전 것이 섞이지 않게 지우고 새로 풂.
+                foreach (var e in a.Entries) {
+                    string ename = e.FullName.Replace('\\', '/');   // 압축에 따라 역슬래시로 적힌 경로도 있음
+                    int at = ename.IndexOf("bin/shader-replace/", StringComparison.OrdinalIgnoreCase);
+                    if (at < 0) continue;
+                    string dir = Path.GetFullPath(Path.Combine(to, ename.Substring(0, at + "bin/shader-replace".Length).Replace('/', Path.DirectorySeparatorChar)));
+                    if (dir.StartsWith(root, StringComparison.OrdinalIgnoreCase) && Directory.Exists(dir)) Directory.Delete(dir, true);
+                    break;
+                }
+                foreach (var e in a.Entries) {
+                    string full = e.FullName.Replace('\\', '/');
+                    string dest = Path.GetFullPath(Path.Combine(to, full.Replace('/', Path.DirectorySeparatorChar)));
+                    if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue;   // 압축 밖으로 나가는 경로는 무시
+                    if (full.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
+                    // 사용자가 고쳐 쓰는 빌드 설정 파일은 이미 있으면 그대로.
+                    bool keep = e.Name.Equals("options.ini", StringComparison.OrdinalIgnoreCase) || e.Name.Equals("bindings.ini", StringComparison.OrdinalIgnoreCase) || e.Name.Equals("game-dir.txt", StringComparison.OrdinalIgnoreCase);
+                    if (keep && File.Exists(dest)) continue;
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                    System.IO.Compression.ZipFileExtensions.ExtractToFile(e, dest, true);
+                }
             }
-        } catch (Exception e) {
-            Cursor = Cursors.Default;
-            MessageBox.Show(this, "고치지 못했습니다: " + e.Message, "스까런처");
-        }
-        ShowPage(page);
+        } finally { Cursor = Cursors.Default; }
+        string found = FindBuild(to);
+        if (found == null) MessageBox.Show(this, "풀었지만 larp 빌드를 찾지 못했습니다 (bin\\larp.exe가 있어야 합니다).\n" + to, "스까런처");
+        return found;
+    }
+
+    /// 빌드 zip 파일을 골라 풀고 그 빌드로.
+    void PickBuildZip() {
+        var d = new OpenFileDialog { Title = "larp 빌드 zip 고르기", Filter = "빌드 압축 (*.zip)|*.zip", CheckFileExists = true };
+        if (d.ShowDialog(this) != DialogResult.OK) return;
+        string found;
+        try { found = UnpackBuild(d.FileName); } catch (Exception e) { MessageBox.Show(this, "풀지 못했습니다: " + e.Message, "스까런처"); return; }
+        if (found == null) return;
+        Cnf.UseBuild(found);
+        RefreshFoot();
+        ShowPage(Cnf.GameOk ? "start" : "paths");
+        MessageBox.Show(this, "이 빌드로 실행합니다." + "\n" + Cnf.BuildName + "\n" + found + (Cnf.Running ? "\n\n지금 켜진 게임에는 적용되지 않고 다음 실행부터 적용됩니다." : ""), "스까런처");
+    }
+
+    /// 실행할 larp 빌드 폴더를 고릅니다 (CNF 원본, dilih, DelusionFix 등 받은 빌드의 압축을 푼 폴더).
+    void PickBuild() {
+        if (!Cnf.Ok) MessageBox.Show(this, "실행할 larp 빌드 폴더를 골라 주세요.\n\nCNF 원본, dilih, DelusionFix처럼 받은 빌드의 압축을 푼 폴더입니다 (bin" + "\\" + "larp.exe가 있는 폴더).\n"
+            + "스까런처는 그 빌드로 게임을 켜고, F4 치트만 넣어 줍니다.\n빌드 폴더나 zip을 이 창에 끌어다 놓아도 됩니다.", "스까런처");
+        string at = FolderPicker.Pick(this, "larp 빌드 폴더 (bin" + "\\" + "larp.exe가 있는 폴더)", Cnf.Ok ? Cnf.Folder : "");
+        if (at == null) return;
+        if (!Cnf.IsCnf(at) && Cnf.IsCnf(Path.GetDirectoryName(at))) at = Path.GetDirectoryName(at);
+        if (!Cnf.IsCnf(at)) { MessageBox.Show(this, "그 폴더에는 bin" + "\\" + "larp.exe가 없습니다.\n" + at, "스까런처"); return; }
+        Cnf.UseBuild(at);
+        RefreshFoot();
+        ShowPage(Cnf.GameOk ? "start" : "paths");
+        if (Cnf.Running) MessageBox.Show(this, "빌드를 바꿨습니다. 지금 켜진 게임에는 적용되지 않고 다음 실행부터 적용됩니다.", "스까런처");
     }
 
     void RefreshFoot() {
         bool running = Cnf.Running;
         start.Enabled = !running;
         start.Text = running ? "실행 중" : "게임 시작";
-        bool enh = Cnf.Ok && Cnf.IsEnhanced;
-        sub.Text = enh ? "DelusionFix (한글·F4)" : Cnf.Ok ? "CNF (larp)" : "larp";
         string console = Conf.Get("console", "x") == "s" ? "Series S" : "Series X";
-        string fr = Conf.Get("frame", "60");
-        string frLabel = (fr == "uncapped" || fr == "0" || fr == "unlimited") ? "무제한" : fr + " fps";
-        foot.Text = !Cnf.Ok ? "CNF 폴더를 지정해 주세요 (경로 탭)" : !Cnf.GameOk ? "게임 폴더를 지정해 주세요 (경로 탭)" : console + " · 목표 " + frLabel;
+        sub.Text = Cnf.Ok ? Cnf.BuildName : "빌드를 골라 주세요";
+        foot.Text = !Cnf.Ok ? "빌드 폴더를 골라 주세요 (경로 탭)" : !Cnf.GameOk ? "게임 폴더를 지정해 주세요 (경로 탭)" : console + "로 실행 · 프레임 목표 " + Conf.Get("frame", "60");
         foot.ForeColor = Cnf.Ok && Cnf.GameOk ? Theme.Muted : Theme.Amber;
     }
 
+    // ---- 화면 만들기 도우미 ----
     int y;
     int W { get { return body.ClientSize.Width - P(48) - SystemInformation.VerticalScrollBarWidth; } }
 
@@ -1199,6 +1249,7 @@ sealed class MainForm : Form {
         var l = new Label { Text = text, Font = Ui.Font(9.5f), ForeColor = c, AutoSize = true, MaximumSize = new Size(W, 0), Location = new Point(P(24), y) };
         body.Controls.Add(l); y += l.PreferredHeight + P(10); return l;
     }
+    /// 여러 버튼 중 하나를 고르는 줄.
     void Choice(string[][] options, string current, Action<string> picked) {
         int x = P(24);
         foreach (var o in options) {
@@ -1223,155 +1274,207 @@ sealed class MainForm : Form {
         if (name == "start") StartPage();
         else if (name == "graphics") GraphicsPage();
         else if (name == "saves") SavesPage();
+        else if (name == "cheat") CheatPage();
+        else if (name == "etc") EtcPage();
         else if (name == "pad") PadPage();
         else PathsPage();
         body.Controls.Add(new Label { Location = new Point(0, y + P(20)), Size = new Size(1, 1) });
         body.ResumeLayout();
+        HookDrop(body);
         RefreshFoot();
     }
 
     // ---- 게임 시작 ----
     void StartPage() {
         Head("게임 시작");
-        if (!Cnf.Ok || !Cnf.GameOk) Note("⚠ " + (!Cnf.Ok ? "CNF 폴더(bin\\larp.exe가 있는 폴더)" : "게임 폴더(" + Cnf.GameExe + "가 있는 폴더)") + "를 먼저 '경로' 탭에서 지정해 주세요.", Theme.Amber);
-        if (!Cnf.Ok) Row(new[] { Btn("CNF 설치", 160, Theme.Pink, delegate { InstallCnf(true); }), Btn("경로 탭으로", 140, Theme.Border, delegate { ShowPage("paths"); }) });
+        if (!Cnf.Ok || !Cnf.GameOk) Note("⚠ " + (!Cnf.Ok ? "larp 빌드 폴더(bin\\larp.exe가 있는 폴더)" : "게임 폴더(" + Cnf.GameExe + "가 있는 폴더)") + "를 먼저 '경로' 탭에서 지정해 주세요.", Theme.Amber);
+        if (!Cnf.Ok) Row(new[] { Btn("빌드 폴더 고르기", 180, Theme.Pink, delegate { PickBuild(); }), Btn("빌드 zip 풀기", 160, Theme.Cyan, delegate { PickBuildZip(); }), Btn("경로 탭으로", 140, Theme.Border, delegate { ShowPage("paths"); }) });
+        if (Cnf.Ok) {
+            Sub("빌드");
+            Note("✔ " + Cnf.BuildName + "\n" + Cnf.Folder + "\n이 빌드의 larp로 게임을 켭니다. 게임 안 F10 메뉴, 키보드·마우스, 넓은 화면 같은 기능은 빌드마다 다릅니다.", Theme.Mint);
+            Row(new[] { Btn("다른 빌드 폴더 고르기", 200, Theme.Cyan, delegate { PickBuild(); }), Btn("빌드 zip 풀기", 160, Theme.Border, delegate { PickBuildZip(); }) });
+        }
 
-        var caps = Cnf.Ok ? Cnf.Caps : new LarpCaps();
-        bool enh = caps.IsEnhanced;
-
+        if (Edition.Original) {
+            Sub("순정 실행");
+            Note("CNF를 처음 받은 그대로의 larp(bin\\larp-cnf-original.exe)로 게임을 켭니다. 소리 수정, 버그 수정, F10 한글 메뉴, 넓은 화면, 다너식·larp 방식 조작, Shift+F4 메뉴 같은 스까런처판 기능은 없습니다.\n"
+                + "키보드·마우스와 PS 패드는 예전 방식(xinput DLL, bin\\bindings.ini)으로 그대로 됩니다. 스까런처와 설정·키 배치·세이브를 같이 씁니다.", Theme.Muted);
+        }
         Sub("콘솔");
         Choice(new[] { new[] { "x", "Series X", "200" }, new[] { "s", "Series S", "200" } }, Conf.Get("console", "x"), v => { Conf.Set("console", v); ShowPage("start"); });
         Note(Conf.Get("console", "x") == "s"
-            ? "Series S: 게임이 저사양 콘솔로 인식합니다. RTX 3070 등 8~12GB 그래픽카드에 권장합니다."
-            : "Series X: 게임이 고사양 콘솔로 인식합니다. 더 선명하고 비디오 메모리를 많이 씁니다.", Theme.Muted);
+            ? "Series S: 게임이 저사양 콘솔로 인식합니다. 해상도·품질이 낮아지는 대신 가볍습니다."
+            : "Series X: 게임이 고사양 콘솔로 인식합니다. 더 선명하고 무겁습니다.", Theme.Muted);
 
         Sub("프레임 목표");
-        string curFrame = Conf.Get("frame", "60");
-        if (curFrame == "0" || curFrame == "unlimited" || curFrame == "1000") curFrame = "uncapped";
-        if (enh) {
-            Choice(new[] {
-                new[] { "30", "30 fps", "105" },
-                new[] { "40", "40 fps", "105" },
-                new[] { "60", "60 fps", "105" },
-                new[] { "120", "120 fps", "110" },
-                new[] { "uncapped", "무제한", "115" },
-            }, curFrame, v => {
-                Conf.Set("frame", v);
-                if (Cnf.Ok) { try { OptionsIni.Set(Cnf.Folder, "frame_rate", v); } catch { } }
-                ShowPage("start");
-            });
-        } else {
-            Choice(new[] { new[] { "30", "30 fps", "120" }, new[] { "40", "40 fps", "120" }, new[] { "60", "60 fps", "120" } }, curFrame, v => {
-                Conf.Set("frame", v);
-                if (Cnf.Ok) { try { OptionsIni.Set(Cnf.Folder, "frame_rate", v); } catch { } }
-                ShowPage("start");
-            });
-        }
+        Choice(new[] { new[] { "30", "30 fps", "120" }, new[] { "40", "40 fps", "120" }, new[] { "60", "60 fps", "120" } }, Conf.Get("frame", "60"), v => { Conf.Set("frame", v); ShowPage("start"); });
         Note("게임이 목표로 하는 초당 프레임입니다 (게임 원래 값은 30). 그래픽 설정의 '프레임 상한'보다 우선합니다.", Theme.Muted);
 
-        Sub(enh ? "화면 크기 (해상도)" : "화면 크기 (16:9 해상도)");
+        Sub("화면 크기");
         if (Cnf.Ok) ScreenSize.FirstTime();
         var rec = ScreenSize.Recommended();
         var cur = Cnf.Ok ? ScreenSize.Current() : ScreenSize.Find("default");
-        var shownSizes = new List<ScreenSize.Item>();
-        foreach (var it in ScreenSize.All) {
-            if (it.EnhancedOnly && !enh && cur.Id != "3440x1440") continue;
-            shownSizes.Add(it);
-        }
-        var screenBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(P(24), y), Width = P(360), FlatStyle = FlatStyle.Flat, BackColor = Theme.RowHi, ForeColor = Theme.Text, Font = Ui.Font(10.5f), MaxDropDownItems = 14 };
-        foreach (var it in shownSizes) screenBox.Items.Add(it.Header ? it.Label : (it == rec ? "★ " + it.Label + " — 내 모니터" : "    " + it.Label));
-        int idx = shownSizes.IndexOf(cur);
-        if (idx < 0) idx = shownSizes.IndexOf(ScreenSize.Find("default"));
-        screenBox.SelectedIndex = Math.Max(0, idx);
+        var screenBox = new ComboBox { DropDownStyle = ComboBoxStyle.DropDownList, Location = new Point(P(24), y), Width = P(360), FlatStyle = FlatStyle.Flat, BackColor = Theme.RowHi, ForeColor = Theme.Text, Font = Ui.Font(10.5f), MaxDropDownItems = 16 };
+        foreach (var it in ScreenSize.All) screenBox.Items.Add(it.Header ? it.Label : (it == rec ? "★ " + it.Label + " — 내 모니터" : "    " + it.Label));
+        screenBox.SelectedIndex = Array.IndexOf(ScreenSize.All, cur);
         screenBox.MouseWheel += delegate(object sender, MouseEventArgs e) { if (!screenBox.DroppedDown) ((HandledMouseEventArgs)e).Handled = true; };
         bool screenReady = true;
         screenBox.SelectedIndexChanged += delegate {
             if (!screenReady) return;
-            var it = shownSizes[screenBox.SelectedIndex];
-            if (it.Header) { screenReady = false; screenBox.SelectedIndex = Math.Min(screenBox.SelectedIndex + 1, shownSizes.Count - 1); screenReady = true; it = shownSizes[screenBox.SelectedIndex]; }
-            if (!Cnf.Ok) { MessageBox.Show(this, "CNF 폴더를 먼저 '경로' 탭에서 지정해 주세요.", "스까런처"); return; }
+            var it = ScreenSize.All[screenBox.SelectedIndex];
+            if (it.Header) { screenReady = false; screenBox.SelectedIndex = Math.Min(screenBox.SelectedIndex + 1, ScreenSize.All.Length - 1); screenReady = true; it = ScreenSize.All[screenBox.SelectedIndex]; }
+            if (!Cnf.Ok) { MessageBox.Show(this, "빌드 폴더를 먼저 '경로' 탭에서 골라 주세요.", "스까런처"); return; }
             if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요 (게임이 설정 파일을 덮어씁니다).", "스까런처"); ShowPage("start"); return; }
             try { ScreenSize.Pick(it); } catch (Exception e) { MessageBox.Show(this, "저장하지 못했습니다: " + e.Message, "스까런처"); }
             ShowPage("start");
         };
         body.Controls.Add(screenBox); y += P(42);
         Size mon = ScreenSize.Monitor;
-        Note("내 모니터: " + mon.Width + "x" + mon.Height + " · ★가 모니터에 맞는 크기입니다. 다음 실행부터 LARP_RESOLUTION · settings.ini · options.ini에 적용됩니다.", Theme.Muted);
+        Note("내 모니터: " + mon.Width + "x" + mon.Height + " · ★가 모니터에 맞는 크기입니다. 다음 실행부터 적용됩니다.\n"
+            + (cur.Aspect != "16:9"
+                ? "넓은 화면은 빌드가 지원해야 합니다."
+                : "16:9 해상도는 게임 안 F10 메뉴의 '해상도'와 같은 값이라, 어느 쪽에서 바꿔도 서로 맞습니다."), Theme.Muted);
 
-        if (enh) {
-            Sub("셰이더 워밍업 (DelusionFix)");
-            string curWarm = Conf.Get("warm", Cnf.Ok ? OptionsIni.Get(Cnf.Folder, "warm", "all") : "all");
-            Choice(new[] {
-                new[] { "all", "전체 (all · 권장)", "165" },
-                new[] { "used", "사용분만 (used)", "155" },
-                new[] { "off", "끔 (off)", "115" },
-            }, curWarm, v => {
-                Conf.Set("warm", v);
-                if (Cnf.Ok) { try { OptionsIni.Set(Cnf.Folder, "warm", v); } catch { } }
-                ShowPage("start");
-            });
-            Note("처음 실행 때 파이프라인을 미리 컴파일해 플레이 중 끊김을 줄입니다 (v1.3.4 기본값: all).", Theme.Muted);
+        Sub("화면 모드");
+        Choice(new[] { new[] { "auto", "게임 설정 따르기", "170" }, new[] { "windowed", "창 모드", "120" }, new[] { "borderless", "전체 화면", "130" } }, Conf.Get("display", "auto"), v => { Conf.Set("display", v); ShowPage("start"); });
+        Note("전체 화면은 테두리 없는 전체 화면입니다 (Alt+Tab이 빠름). '게임 설정 따르기'는 게임 안 F10 메뉴에서 고른 대로 켭니다. DelusionFix처럼 지원하는 빌드에서만 됩니다. 다음 실행부터 적용됩니다.", Theme.Muted);
 
-            if (caps.HasLang) {
-                Sub("게임 내 메뉴 언어 (F9 · F10)");
-                string defLang = caps.HasLangKo ? "ko" : "auto";
-                Choice(new[] {
-                    new[] { "ko", "한국어 (ko)", "150" },
-                    new[] { "en", "영어 (en)", "130" },
-                    new[] { "auto", "자동 (auto)", "135" },
-                }, Conf.Get("lang", defLang), v => { Conf.Set("lang", v); ShowPage("start"); });
-                Note("게임 안 F9 성능 패널과 F10 설정 메뉴의 표시 언어입니다 (LARP_LANGUAGE).", Theme.Muted);
-            }
-
-            Sub("F4 스까런처 치트");
-            Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("cheats", "1"), v => { Conf.Set("cheats", v); ShowPage("start"); });
-            Note("게임 안에서 F4로 스까런처 메뉴(치트, 비네팅, 키 배치, 게임 종료)를 엽니다. 치트는 처음에 '치트 켜기'를 두 번 눌러야 켜집니다.", Theme.Muted);
-
-            Sub("비네팅 (화면 가장자리 어둡게)");
-            Choice(new[] { new[] { "1", "켜기 (기본)", "130" }, new[] { "0", "끄기", "120" } }, Conf.Get("vignette", "1"), v => { Conf.Set("vignette", v); ShowPage("start"); });
-            Note("실시간 비네팅 훅(LARP_VIGNETTE)을 쓰므로 꺼도 기존 셰이더 파이프라인 캐시를 다시 만들지 않습니다. 게임 안 F4에서도 바꿀 수 있습니다.", Theme.Muted);
+        if (!Edition.Original) {
+        if (Cnf.Ok && File.Exists(Path.Combine(Cnf.Folder, "options.ini"))) {
+            Sub("추가 콘텐츠 (DelusionFix)");
+            string lic = BuildOptions.Get(Cnf.Folder, "licenses", "none");
+            Choice(new[] { new[] { "none", "없음", "110" }, new[] { "ultimate", "얼티밋 에디션", "150" }, new[] { "vcp", "바이스 시티 팩", "150" }, new[] { "all", "둘 다", "110" } },
+                lic == "ultimate,vcp" || lic == "vcp,ultimate" ? "all" : lic, v => { try { BuildOptions.Set(Cnf.Folder, "licenses", v); } catch (Exception e) { MessageBox.Show(this, "저장하지 못했습니다: " + e.Message, "스까런처"); } ShowPage("start"); });
+            Note("내 Xbox 계정에 가진 추가 콘텐츠를 고르세요. 빌드의 configure.cmd에서 고르는 것과 같은 설정(빌드 폴더 options.ini)입니다. 다음 실행부터 적용되고, 세이브는 그대로 씁니다.", Theme.Muted);
         }
 
-        Sub("DLC / 애드온 라이선스");
-        Choice(new[] {
-            new[] { "all", "모두 포함 (기본)", "170" },
-            new[] { "ultimate", "Ultimate만", "140" },
-            new[] { "vcp", "Vice City Pack만", "180" },
-            new[] { "none", "없음", "100" },
-        }, Addons.Choice, v => { Addons.SetChoice(v); ShowPage("start"); });
-        Note("애드온 인증(LARP_OWNED)에 전달됩니다. Ultimate Edition Upgrade / Vice City Pack 포함 여부를 고릅니다.", Theme.Muted);
+        }
 
-        Sub("텍스처 스트리밍 예산");
-        string budget = Conf.Get("budget", "default");
-        Choice(new[] { new[] { "default", "기본 (게임 값)", "160" }, new[] { "4000", "4000 MB", "120" }, new[] { "3000", "3000 MB", "120" }, new[] { "2000", "2000 MB", "120" } }, budget, v => {
-            Conf.Set("budget", v);
-            if (Cnf.Ok) { try { OptionsIni.Set(Cnf.Folder, "stream_budget", v); } catch { } }
-            ShowPage("start");
-        });
-        Note("비디오 메모리가 모자랄 때 낮추세요 (게임 원래 값: Series X 6236 MB, Series S 3977 MB).", Theme.Muted);
-
-        Sub("기타");
-        var intro = new CheckBox { Text = "시작할 때 인트로 영상 보기", Checked = Conf.Get("intro", "0") == "1", AutoSize = true, Location = new Point(P(24), y), ForeColor = Theme.Text, BackColor = Theme.Bg };
-        intro.CheckedChanged += delegate { Conf.Set("intro", intro.Checked ? "1" : "0"); };
-        body.Controls.Add(intro); y += P(36);
-
-        Note(enh
-            ? "DelusionFix 호환 모드: 게임 안에서 F4(스까런처 메뉴: 치트·비네팅·키 배치·종료), F9(성능 패널), F10(설정 메뉴)을 모두 쓸 수 있습니다."
-            : "공식 CNF 모드: 게임 안에서 F9(성능 패널), F10(설정 메뉴)을 쓸 수 있습니다.", Theme.Muted);
-        Note("그래픽 설정(업스케일러, 프레임 생성, 그림자 등)은 '그래픽 설정' 탭에서 미리 정해 두면 시작할 때 적용됩니다.", Theme.Label);
+        Note("그래픽 설정(업스케일러, 프레임 생성, 그림자 등)은 '그래픽 설정' 탭에서 미리 정해 두면 시작할 때 적용됩니다. 게임 안 F9·F10 메뉴는 고른 빌드의 것입니다 (영어일 수 있습니다).", Theme.Label);
+        Note("처음 실행할 때는 파이프라인을 만드느라 타이틀 화면과 첫 로딩에서 한참(10~30분) 기다립니다. 다음부터는 바로 시작됩니다.", Theme.Muted);
         var big = Ui.Button(Cnf.Running ? "실행 중" : "게임 시작", 260, 56, Theme.Pink, s);
         big.Font = Ui.Bold(13f); big.Location = new Point(P(24), y); big.Enabled = !Cnf.Running;
         big.Click += delegate { Launch(); };
         body.Controls.Add(big); y += P(70);
     }
 
+    // ---- 날씨·치트 ----
+    void CheatPage() {
+        Head("날씨·치트");
+        Sub("F4 치트");
+        Note("⚠ 주의: 치트를 쓰면 게임이 꺼지거나(크래시), 오류가 나거나, 스토리 진행이 막히는 버그가 생길 수 있습니다. 쓰기 전에 '세이브' 탭에서 세이브를 백업해 두고, 미션 중에는 되도록 쓰지 마세요. 문제가 생기면 F4 치트를 끄고 백업한 세이브로 되돌리세요.", Theme.Coral);
+        Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("cheats", "1"), v => { Conf.Set("cheats", v); ShowPage("cheat"); });
+        Note("치트는 menyoo 트레이너입니다: 게임 안에서 F4로 엽니다 (방향키 이동, Enter 선택, Backspace 뒤로). 차량 소환의 '즐겨찾기 편집'을 켜고 Enter로 ★ 즐겨찾기를 넣고 뺄 수 있습니다. 끄면 menyoo(bin\\dxgi.dll)를 뺍니다. 세이브에 영향을 줄 수 있으니 세이브를 백업해 두세요.", Theme.Muted);
+
+        Sub("치트 메뉴 열 때 패드 막기");
+        Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("cheat-pad-block", "1"), v => { Conf.Set("cheat-pad-block", v); ShowPage("cheat"); });
+        Note("켜기(기본): F4 메뉴가 열려 있는 동안 패드 입력도 게임에 보내지 않습니다 (메뉴를 패드로 움직일 때 캐릭터가 같이 안 움직임)." + "\n"
+            + "끄기: 치트가 패드 신호를 건드리지 않습니다. F4·F10을 쓰고 난 뒤 패드가 안 먹는 분은 끄기로 해 보세요. 키보드·마우스는 끄기여도 메뉴가 열려 있는 동안 막습니다. 다음 실행부터 적용됩니다.", Theme.Muted);
+
+        Sub("자동 날씨");
+        Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("weather", "0"), v => { Conf.Set("weather", v); ShowPage("cheat"); });
+        Note("게임 날씨가 한 가지로 멈춰 있는 문제를 풀려고, 기본 날씨 15가지(맑음·구름·흐림·비·뇌우·안개 등) 중에서 가끔 바꿔 줍니다 (서서히 바뀜). F4 치트가 켜져 있어야 됩니다. 스토리 미션 중에는 미션 날씨를 따르고, 미션 날씨가 없으면 맑음으로 둡니다. F4에서 날씨를 직접 바꾸면 한동안 쉽니다. 이상하면 끄면 됩니다.", Theme.Muted);
+        if (Conf.Get("weather", "0") == "1") {
+            Sub("날씨 바뀌는 빈도");
+            Choice(new[] { new[] { "24", "드물게 (24분)", "150" }, new[] { "12", "보통 (12분)", "140" }, new[] { "6", "자주 (6분)", "130" } }, Conf.Get("weather-freq", "12"), v => { Conf.Set("weather-freq", v); ShowPage("cheat"); });
+            Sub("비 오는 정도");
+            Choice(new[] { new[] { "0.5", "적게", "110" }, new[] { "1", "보통", "110" }, new[] { "1.5", "많이", "110" } }, Conf.Get("weather-rain", "1"), v => { Conf.Set("weather-rain", v); ShowPage("cheat"); });
+            Sub("희귀 날씨 (허리케인·우박·모래폭풍, 아주 드물게)");
+            Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("weather-rare", "1"), v => { Conf.Set("weather-rare", v); ShowPage("cheat"); });
+            Note("시간은 현실 기준입니다 (게임 1시간 = 현실 6분). 다음 실행부터 적용됩니다.", Theme.Muted);
+        }
+    }
+
+    // ---- 기타 옵션 ----
+    void EtcPage() {
+        Head("기타 옵션");
+        if (!Edition.Original) {
+        Sub("비네팅 (화면 가장자리 어둡게)");
+        Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("vignette", "1"), v => { Conf.Set("vignette", v); ShowPage("etc"); });
+        Note("특정 상황에서 화면 가장자리가 어두워지는 효과입니다. 끄기는 dilih·DelusionFix처럼 지원하는 빌드에서만 됩니다. 다음 실행부터 적용됩니다.", Theme.Muted);
+        }
+
+        Sub("텍스처 스트리밍 예산");
+        string budget = Conf.Get("budget", "default");
+        Choice(new[] { new[] { "default", "기본 (게임 값)", "160" }, new[] { "4000", "4000 MB", "120" }, new[] { "3000", "3000 MB", "120" }, new[] { "2000", "2000 MB", "120" } }, budget, v => { Conf.Set("budget", v); ShowPage("etc"); });
+        Note("비디오 메모리가 모자랄 때 낮추세요 (게임 원래 값: Series X 6236 MB, Series S 3977 MB). 너무 낮으면 텍스처가 흐려졌다 선명해졌다 합니다.", Theme.Muted);
+
+        Sub("기타");
+        var intro = new CheckBox { Text = "시작할 때 인트로 영상 보기", Checked = Conf.Get("intro", "0") == "1", AutoSize = true, Location = new Point(P(24), y), ForeColor = Theme.Text, BackColor = Theme.Bg };
+        intro.CheckedChanged += delegate { Conf.Set("intro", intro.Checked ? "1" : "0"); };
+        body.Controls.Add(intro); y += P(36);
+
+    }
+
+    // larp-dilih 1.1: 엔비디아 카드는 처음 '게임 시작' 때 한 번 larp의 드라이버 프로필(더 큰 셰이더 힙)을 넣습니다.
+    // `larp nvprofile`: 0 넣음, 1 실패, 2 관리자 권한 필요, 3 할 일 없음(엔비디아 아님).
+    void HeapOnce() {
+        if (Conf.Get("heap-checked", "") == "1" || !File.Exists(Cnf.Larp)) return;
+        int code = RunNvprofile(Cnf.Larp, false);
+        if (code == 2 && MessageBox.Show(this, "엔비디아 그래픽카드는 larp의 드라이버 설정(더 큰 셰이더 힙)을 넣어 두면 더 안정적입니다.\n"
+                + "처음 한 번만 관리자 권한이 필요합니다. Windows가 물어보면 '예'를 눌러 주세요. 지금 넣을까요?",
+                "스까런처", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+            code = RunNvprofile(Cnf.Larp, true);
+        if (code == 0 || code == 2 || code == 3) Conf.Set("heap-checked", "1");
+    }
+
+    /// 고른 빌드의 larp에 `nvprofile`이 있는지 (dilih, DelusionFix에는 있고 CNF 원본에는 없음).
+    static bool SupportsNvprofile() {
+        try { return File.Exists(Cnf.Larp) && Encoding.ASCII.GetString(File.ReadAllBytes(Cnf.Larp)).Contains("Put NVIDIA's shader heap setting"); } catch { return false; }
+    }
+
+    static int RunNvprofile(string larp, bool elevated) {
+        try {
+            var i = new ProcessStartInfo(larp, "nvprofile") { UseShellExecute = elevated, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden };
+            if (elevated) i.Verb = "runas";
+            using (var p = Process.Start(i)) { p.WaitForExit(60000); return p.HasExited ? p.ExitCode : -1; }
+        } catch (System.ComponentModel.Win32Exception) { return -1; }
+    }
+
+    bool fetching;
+
+    /// 빠진 DLSS·스트림라인·FSR을 받습니다 (뒤에서, 왼쪽 아래에 진행 표시). 끝나면 `then`.
+    void FetchLibraries(List<Libraries.Set> sets, Action then) {
+        if (fetching || sets.Count == 0) return;
+        fetching = true;
+        string bin = Path.Combine(Cnf.Folder, "bin");
+        Action<string> say = s => { try { BeginInvoke((Action)delegate { foot.Text = s; foot.ForeColor = Theme.Cyan; }); } catch { } };
+        var work = new System.Threading.Thread(delegate() {
+            string failed = null;
+            foreach (var s in sets) {
+                try { Libraries.Download(bin, s, say); }
+                catch (Exception e) { failed = (failed == null ? "" : failed + "\n") + s.What + ": " + e.Message; }
+            }
+            BeginInvoke((Action)delegate {
+                fetching = false;
+                RefreshFoot();
+                if (page == "paths") ShowPage("paths");
+                if (failed != null) MessageBox.Show(this, "일부 파일을 받지 못했습니다. 게임은 그것 없이도 켜집니다." + "\n\n" + failed, "스까런처");
+                if (then != null) then();
+            });
+        });
+        work.IsBackground = true; work.Start();
+    }
+
     void Launch() {
-        if (!Cnf.Ok || !Cnf.GameOk) { ShowPage("paths"); MessageBox.Show(this, "CNF 폴더와 게임 폴더를 먼저 지정해 주세요.", "스까런처"); return; }
+        if (fetching) { MessageBox.Show(this, "부속 파일을 받는 중입니다. 끝나면 다시 눌러 주세요.", "스까런처"); return; }
+        if (Cnf.Ok && Conf.Get("libs-skip|" + Cnf.Folder, "") != "1") {
+            var miss = Libraries.MissingSets(Path.Combine(Cnf.Folder, "bin"));
+            if (miss.Count > 0) {
+                string list = "";
+                foreach (var s in miss) list += "\n- " + s.What + " (" + s.Size + ")";
+                var r = MessageBox.Show(this, "이 빌드에 아래 부속 파일이 없습니다 (빌드의 configure.cmd가 받는 파일):" + list + "\n\n"
+                    + "지금 NVIDIA·AMD 공식 GitHub에서 받을까요? 관리자 권한은 필요 없습니다. 없으면 DLSS·프레임 생성 없이 켜집니다." + "\n\n"
+                    + "예: 받고 나서 게임 시작   아니요: 그냥 시작 (이 빌드는 다시 묻지 않음)", "스까런처", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (r == DialogResult.Cancel) return;
+                if (r == DialogResult.Yes) { FetchLibraries(miss, delegate { Launch(); }); return; }
+                Conf.Set("libs-skip|" + Cnf.Folder, "1");
+            }
+        }
+        if (!Cnf.Ok || !Cnf.GameOk) { ShowPage("paths"); MessageBox.Show(this, "빌드 폴더와 게임 폴더를 먼저 지정해 주세요.", "스까런처"); return; }
         if (Cnf.Running) { MessageBox.Show(this, "이미 실행 중입니다.", "스까런처"); return; }
         if (settings != null && page == "graphics") settings.Save();
         string folder = Cnf.Folder, bin = Path.Combine(folder, "bin");
-        try { Bundled.EnsureMissing(folder); } catch (Exception e) { MessageBox.Show(this, "누락 파일을 확인하지 못했습니다: " + e.Message, "스까런처"); return; }
-        Input.DisableOldDll();
         Directory.CreateDirectory(Cnf.Logs);
         string log = Path.Combine(Cnf.Logs, "play.log");
         var args = new StringBuilder();
@@ -1381,63 +1484,43 @@ sealed class MainForm : Form {
         if (budget != "default") args.Append(" --stream-budget ").Append(budget);
         args.Append(" --");
         if (Conf.Get("intro", "0") != "1") args.Append(" -skipToIIS");
-        string line = "/d /c \"\"" + Cnf.Larp + "\" " + args + " > \"" + log + "\" 2>&1\"";
+        string line = "/d /c \"\"" + Cnf.Larp + "\" " + args + " > \"" + log + "\" 2> \"" + log + ".err\"\"";
         var psi = new ProcessStartInfo("cmd.exe", line) { UseShellExecute = false, CreateNoWindow = true, WorkingDirectory = folder };
-
-        // 사용자가 직접 설정한 튜닝 환경변수(LARP_PIPELINE_WAIT_MS 등)는 유지하고 런처가 관리하는 변수만 초기화.
-        foreach (string managed in new[] {
-            "LARP_CACHE_DIR", "LARP_DATA_DIR", "LARP_FRAME_RATE", "LARP_RESOLUTION",
-            "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_STREAMLINE_DIR", "LARP_OWNED",
-            "LARP_MNK_BINDINGS", "LARP_WARM", "LARP_HOME", "LARP_LANGUAGE",
-            "LARP_CHEATS_ON", "LARP_VIGNETTE", "LARP_CONTROLS", "LARP_CONTROLS_INI",
-            "LARP_MOUSE_CAMERA", "LARP_DUALSENSE", "LARP_DS_TRIGGERS", "LARP_DS_HAPTICS",
-            "LARP_PROMPTS"
-        }) {
-            psi.EnvironmentVariables.Remove(managed);
-        }
-
-        string frame = Conf.Get("frame", "60").Trim().ToLowerInvariant();
-        if (frame == "uncapped" || frame == "unlimited" || frame == "0") frame = "1000";
-
+        var drop = new List<string>();
+        foreach (System.Collections.DictionaryEntry e in psi.EnvironmentVariables) if (((string)e.Key).StartsWith("LARP_", StringComparison.OrdinalIgnoreCase)) drop.Add((string)e.Key);
+        foreach (string k in drop) psi.EnvironmentVariables.Remove(k);
         psi.EnvironmentVariables["LARP_CACHE_DIR"] = Path.Combine(folder, "cache");
         psi.EnvironmentVariables["LARP_DATA_DIR"] = Cnf.Data;
-        psi.EnvironmentVariables["LARP_FRAME_RATE"] = frame;
-        string res = ScreenSize.Current().Resolution;
-        if (res != "default") psi.EnvironmentVariables["LARP_RESOLUTION"] = res;
-        psi.EnvironmentVariables["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
-        psi.EnvironmentVariables["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
-        string streamlineDir = Path.Combine(bin, "streamline");
-        if (Directory.Exists(streamlineDir)) psi.EnvironmentVariables["LARP_STREAMLINE_DIR"] = streamlineDir;
-        string owned = Addons.EnvValue(Addons.Choice);
-        if (owned.Length > 0) psi.EnvironmentVariables["LARP_OWNED"] = owned;
+        psi.EnvironmentVariables["LARP_FRAME_RATE"] = Conf.Get("frame", "60");
         psi.EnvironmentVariables["LARP_HOME"] = folder;
-
-        var caps = Cnf.Caps;
-        if (caps.IsEnhanced) {
-            string warm = Conf.Get("warm", OptionsIni.Get(folder, "warm", "all"));
-            if (warm.Length > 0 && warm != "all") psi.EnvironmentVariables["LARP_WARM"] = warm;
-            if (caps.HasLang) {
-                psi.EnvironmentVariables["LARP_LANGUAGE"] = Conf.Get("lang", caps.HasLangKo ? "ko" : "auto");
-            }
-            psi.EnvironmentVariables["LARP_CHEATS_ON"] = Conf.Get("cheats", "1");
-            psi.EnvironmentVariables["LARP_VIGNETTE"] = Conf.Get("vignette", "1");
-            psi.EnvironmentVariables["LARP_CONTROLS"] = Input.MouseOn ? "mnk" : "pad";
-            if (Input.MouseOn) {
-                try { Input.EnsureControls(); } catch { }
-                psi.EnvironmentVariables["LARP_CONTROLS_INI"] = Input.Controls;
-                if (Input.DirectLook) psi.EnvironmentVariables["LARP_MOUSE_CAMERA"] = "direct";
-            }
-            psi.EnvironmentVariables["LARP_DUALSENSE"] = Conf.Get("ps", "1");
-            psi.EnvironmentVariables["LARP_DS_TRIGGERS"] = Conf.Get("triggers", "1");
-            psi.EnvironmentVariables["LARP_DS_HAPTICS"] = Conf.Get("haptics", "1");
-            psi.EnvironmentVariables["LARP_PROMPTS"] = Conf.Get("prompts", "auto");
-        } else {
-            if (Input.MouseOn) {
-                try { Input.EnsureBindings(); } catch { }
-                psi.EnvironmentVariables["LARP_MNK_BINDINGS"] = Input.Bindings;
-            }
-        }
-
+        // 빌드의 실행 스크립트(series-x.cmd)가 넘기는 것과 같이: DLSS·FSR 폴더, 빌드 폴더의 키보드·마우스 키 파일.
+        if (Directory.Exists(Path.Combine(bin, "dlss"))) psi.EnvironmentVariables["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
+        if (Directory.Exists(Path.Combine(bin, "fsr"))) psi.EnvironmentVariables["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
+        if (Input.MouseOn) {
+            // 스까 상황별 키보드·마우스: 빌드 자체 키보드·마우스는 끔 (둘이 겹치면 키가 두 번 들어가고 시점이 두 번 돔).
+            psi.EnvironmentVariables["LARP_CONTROLS"] = "pad";
+            psi.EnvironmentVariables["LARP_KEYS"] = "old";
+            psi.EnvironmentVariables["LARP_KEY_PROMPTS"] = Input.OldBindings;
+        } else if (Input.KbmOff) {
+            // 키보드·마우스 끄기 (패드만): 빌드 자체 키보드·마우스를 끔. F9·F10 메뉴와 F4 치트는 키보드 그대로.
+            psi.EnvironmentVariables["LARP_CONTROLS"] = "pad";
+        } else if (File.Exists(Path.Combine(folder, "bindings.ini"))) psi.EnvironmentVariables["LARP_MNK_BINDINGS"] = Path.Combine(folder, "bindings.ini");
+        // 치트는 menyoo(F4, bin\\dxgi.dll): 열려 있는 동안 menyoo가 게임 입력을 막습니다.
+        // 비네팅 끄기: dilih·DelusionFix가 아는 설정 (모르는 빌드는 무시).
+        if (Conf.Get("vignette", "1") == "0") psi.EnvironmentVariables["LARP_NO_VIGNETTE"] = "1";
+        // 치트 메뉴 열 때 패드 막기 끄기: menyoo와 스까 입력 DLL이 패드 신호를 건드리지 않음.
+        if (Conf.Get("cheat-pad-block", "1") == "0") psi.EnvironmentVariables["MIXFOX_CHEAT_PAD_BLOCK"] = "0";
+        // 화면 모드: 창 모드 / 테두리 없는 전체 화면 (DelusionFix가 아는 설정; 'auto'는 F10 메뉴 설정 그대로).
+        string display = Conf.Get("display", "auto");
+        if (display == "windowed" || display == "borderless") psi.EnvironmentVariables["LARP_DISPLAY_MODE"] = display;
+        // 추가 콘텐츠: 빌드의 options.ini licenses (series-x.cmd가 넘기는 것과 같이).
+        string owned = BuildOptions.OwnedIds(folder);
+        if (owned.Length > 0) psi.EnvironmentVariables["LARP_OWNED"] = owned;
+        if (Conf.Get("rr-preset", "default") != "default") psi.EnvironmentVariables["LARP_DLSS_RR_PRESET"] = Conf.Get("rr-preset", "default");
+        psi.EnvironmentVariables["LARP_DS_TRIGGERS"] = Conf.Get("triggers", "1");
+        psi.EnvironmentVariables["LARP_PROMPTS"] = Conf.Get("prompts", "auto");
+        try { Bundled.Install(folder); } catch (Exception e) { MessageBox.Show(this, "스까런처 파일을 넣지 못했습니다: " + e.Message, "스까런처"); return; }
+        if (SupportsNvprofile()) HeapOnce();
         Directory.CreateDirectory(Path.Combine(folder, "cache"));
         Directory.CreateDirectory(Cnf.Data);
         try { Process.Start(psi); } catch (Exception e) { MessageBox.Show(this, "실행하지 못했습니다: " + e.Message, "스까런처"); return; }
@@ -1447,7 +1530,7 @@ sealed class MainForm : Form {
     // ---- 그래픽 설정 ----
     void GraphicsPage() {
         Head("그래픽 설정");
-        if (!Cnf.Ok) { Note("CNF 폴더를 먼저 '경로' 탭에서 지정해 주세요.", Theme.Amber); return; }
+        if (!Cnf.Ok) { Note("빌드 폴더를 먼저 '경로' 탭에서 골라 주세요.", Theme.Amber); return; }
         settings = new SettingsFile(Cnf.SettingsIni);
         Note("게임 안 F10 메뉴와 같은 설정 파일(settings.ini)입니다. 여기서 바꾸고 '저장'하면 다음 실행부터 적용됩니다. '기본 (게임 값)'은 게임 원래 값 그대로라는 뜻입니다."
             + (settings.FromTemplate ? "\n아직 한 번도 실행하지 않아 설정 파일이 없습니다. 저장하면 새로 만듭니다." : ""), Theme.Label);
@@ -1460,24 +1543,19 @@ sealed class MainForm : Form {
         y += P(56);
         save.Click += delegate {
             if (Cnf.Running) { saved.ForeColor = Theme.Amber; saved.Text = "게임 실행 중: 게임을 끈 뒤 저장하세요 (게임이 덮어씁니다)."; return; }
-            try {
-                settings.Save();
-                foreach (var o in settings.Options) {
-                    if (o.Key == "resolution") {
-                        try { OptionsIni.Set(Cnf.Folder, "resolution", o.Value == "3440x1440" ? "default" : o.Value); } catch { }
-                        break;
-                    }
-                }
-                saved.ForeColor = Theme.Mint; saved.Text = "✔ 저장했습니다. 다음 실행부터 적용됩니다.";
-            }
+            try { settings.Save(); saved.ForeColor = Theme.Mint; saved.Text = "✔ 저장했습니다. 다음 실행부터 적용됩니다."; }
             catch (Exception e) { saved.ForeColor = Theme.Coral; saved.Text = "저장하지 못했습니다: " + e.Message; }
         };
         reset.Click += delegate {
             if (MessageBox.Show(this, "모든 그래픽 설정을 '기본 (게임 값)'으로 바꿀까요? (저장을 눌러야 적용됩니다)", "스까런처", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
             foreach (var o in settings.Options) o.Value = "default";
-            ShowPage("graphics");
+            int keep = body.VerticalScroll.Value; ShowPage("graphics");
         };
         reload.Click += delegate { ShowPage("graphics"); };
+
+        Sub("DLSS 레이 리컨스트럭션 모델 (dilih·DelusionFix)");
+        Choice(new[] { new[] { "default", "기본", "120" }, new[] { "d", "프리셋 D", "130" }, new[] { "e", "프리셋 E", "130" }, new[] { "f", "프리셋 F", "130" } }, Conf.Get("rr-preset", "default"), v => { Conf.Set("rr-preset", v); ShowPage("graphics"); });
+        Note("아래 '업스케일러'를 'DLSS 레이 리컨스트럭션'으로 골랐을 때 쓰는 AI 모델입니다. 다음 실행부터 적용됩니다. RR 파일(nvngx_dlssd.dll)이 없으면 '경로' 탭에서 받으세요.", Theme.Muted);
 
         string section = null;
         int labelW = P(300), comboX = P(24) + labelW + P(16), comboW = P(220);
@@ -1498,6 +1576,9 @@ sealed class MainForm : Form {
             box.SelectedIndexChanged += delegate { opt.Value = opt.Values[box.SelectedIndex]; saved.Text = ""; };
             box.MouseWheel += delegate(object sender, MouseEventArgs e) { if (!box.DroppedDown) ((HandledMouseEventArgs)e).Handled = true; };
             if (o.Key == "frame_rate") { box.Enabled = false; a.Text = "게임 시작 탭의 '프레임 목표'로 정합니다."; }
+            if (o.Key == "upscaler") a.Text = "DLSS·FSR 또는 DLSS 레이 리컨스트럭션(레이트레이싱 노이즈까지 AI로 정리, RTX 전용, dilih·DelusionFix만). 끔이면 게임 자체 방식.";
+            if (o.Key == "frame_generator") a.Text = "DLSS: RTX 40(2배)·50(4배까지). FSR: 모든 카드 2배. MVFG: DelusionFix 자체, 모든 카드 2~4배 (RTX 30·40에서 3·4배를 쓰려면 이것). 업스케일러가 켜져 있어야 합니다.";
+            if (o.Key == "resolution" && Conf.Get("aspect", "16:9") != "16:9") { box.Enabled = false; a.Text = "넓은 화면(" + Conf.Get("aspect", "16:9") + ")을 쓰는 중입니다. 게임 시작 탭의 '화면 크기'에서 바꾸세요."; }
             row.Controls.Add(l); row.Controls.Add(a); row.Controls.Add(box);
             body.Controls.Add(row);
             new ToolTip().SetToolTip(row, about);
@@ -1508,7 +1589,7 @@ sealed class MainForm : Form {
     // ---- 세이브 ----
     void SavesPage() {
         Head("세이브 가져오기");
-        if (!Cnf.Ok) { Note("CNF 폴더를 먼저 '경로' 탭에서 지정해 주세요.", Theme.Amber); return; }
+        if (!Cnf.Ok) { Note("빌드 폴더를 먼저 '경로' 탭에서 골라 주세요.", Theme.Amber); return; }
         string mine = SaveSources.SavesIn(Cnf.Data);
         Note("지금 CNF 세이브: " + (mine != null ? "있음 (마지막 저장 " + SaveSources.Newest(mine).ToString("yyyy-MM-dd HH:mm") + ")" : "없음 (처음부터 시작)") + "\n위치: " + Cnf.Saves, Theme.Label);
         Note("가져오면 지금 CNF 세이브는 지우지 않고 '" + Cnf.Backups + "'에 날짜별로 옮겨 둡니다. 원래 프로그램의 세이브는 복사만 하고 건드리지 않습니다.", Theme.Muted);
@@ -1570,224 +1651,105 @@ sealed class MainForm : Form {
     // ---- 패드·최적화 ----
     void PadPage() {
         Head("패드·최적화");
-        if (!Cnf.Ok) { Note("CNF 폴더를 먼저 '경로' 탭에서 지정해 주세요.", Theme.Amber); return; }
+        if (!Cnf.Ok) { Note("빌드 폴더를 먼저 '경로' 탭에서 골라 주세요.", Theme.Amber); return; }
 
-        var caps = Cnf.Caps;
-        bool enh = caps.IsEnhanced;
-        bool mo = Input.MouseOn;
-
-        Sub(enh ? "마우스·키보드 (DelusionFix controls.ini)" : "마우스·키보드 (bindings.ini)");
-        if (enh) {
-            Note(mo
-                ? "✔ 켜져 있습니다 (LARP_CONTROLS=mnk → controls.ini · " + (Input.DirectLook ? "1:1 네이티브 카메라" : "스틱 방식") + ")."
-                : "꺼져 있습니다 (LARP_CONTROLS=pad · 패드 전용). 켜면 마우스·키보드로 조작합니다.", mo ? Theme.Mint : Theme.Label);
-            Row(new[] {
-                Btn("켜기", 120, mo ? Theme.Pink : Theme.Border, delegate { SetMouseOn(true); }),
-                Btn("끄기", 120, mo ? Theme.Border : Theme.Pink, delegate { SetMouseOn(false); }),
-                Btn("키 배치 열기 (controls.ini)", 220, Theme.Border, delegate { OpenBindings(); }),
-            });
-            if (mo) {
-                Note("시점 방식", Theme.Label);
-                Choice(new[] {
-                    new[] { "direct", "1:1 네이티브 카메라 (권장)", "230" },
-                    new[] { "larp", "스틱 방식", "150" },
-                }, Input.DirectLook ? "direct" : "larp", v => {
-                    if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
-                    Input.SetDirectLook(v == "direct");
-                    ShowPage("pad");
-                });
-                AddSensitivityRow();
-                var vac = new CheckBox { Text = "운전 중 카메라 자동 중앙 (vehicle_auto_center)", Checked = Input.VehicleAutoCenter, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Location = new Point(P(24), y) };
-                vac.CheckedChanged += delegate { try { Input.SetVehicleAutoCenter(vac.Checked); } catch { } };
-                body.Controls.Add(vac); y += P(30);
-                var kbd = new CheckBox { Text = "키보드 운전 모드 (W/S 가속·브레이크, keyboard_driving)", Checked = Input.KeyboardDriving, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Location = new Point(P(24), y) };
-                kbd.CheckedChanged += delegate { try { Input.SetKeyboardDriving(kbd.Checked); } catch { } };
-                body.Controls.Add(kbd); y += P(34);
-            }
-            Note("기본 키(controls.ini): WASD 이동, 마우스 시점, 왼쪽 클릭 사격(RT), 오른쪽 클릭 조준(LT), Shift 달리기, Space 점프(X), R/Backspace 재장전·취소(B), F 차 타기(Y), E 상호작용, Tab 무기 휠(LB), Q 엄폐(RB), Ctrl 웅크리기(LS), C 뒤돌아보기(RS), V 시점, Esc/P/M 메뉴.\n"
-                + "게임 안 F4 → 키 배치에서도 바로 바꿀 수 있습니다.", Theme.Muted);
-        } else {
-            bool nativeAim = Input.NativeAim;
-            Note(mo
-                ? "✔ 켜져 있습니다 (LARP_MNK_BINDINGS → bindings.ini · " + (nativeAim ? "1:1 네이티브 카메라" : "오른쪽 스틱 방식") + ")."
-                : "꺼져 있습니다. 패드 전용으로 실행할 때 끄세요.", mo ? Theme.Mint : Theme.Label);
-            Row(new[] {
-                Btn("켜기", 120, mo ? Theme.Pink : Theme.Border, delegate { SetMouseOn(true); }),
-                Btn("끄기", 120, mo ? Theme.Border : Theme.Pink, delegate { SetMouseOn(false); }),
-                Btn("키 배치 열기 (bindings.ini)", 220, Theme.Border, delegate { OpenBindings(); }),
-            });
-            if (mo) {
-                Note("조준 방식", Theme.Label);
-                Choice(new[] {
-                    new[] { "1", "1:1 네이티브 카메라 (권장)", "230" },
-                    new[] { "0", "오른쪽 스틱 방식", "190" },
-                }, nativeAim ? "1" : "0", v => {
-                    if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
-                    try { Input.SetNativeAim(v == "1"); } catch (Exception e) { MessageBox.Show(this, "바꾸지 못했습니다: " + e.Message, "스까런처"); }
-                    ShowPage("pad");
-                });
-                AddSensitivityRow();
-                var menuMouse = new CheckBox { Text = "메뉴·지도에서 마우스 커서 사용 (MenuMouse)", Checked = Input.MenuMouse, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Location = new Point(P(24), y) };
-                menuMouse.CheckedChanged += delegate { try { Input.SetMenuMouse(menuMouse.Checked); } catch { } };
-                body.Controls.Add(menuMouse); y += P(34);
-                Note("달리기 방식 (SprintMode)", Theme.Label);
-                Choice(new[] {
-                    new[] { "click", "클릭 (click)", "140" },
-                    new[] { "hold", "누르기 (hold)", "140" },
-                    new[] { "tap", "연타 (tap)", "130" },
-                    new[] { "holda", "A 누르기 (holda)", "160" },
-                }, Input.SprintMode, v => {
-                    if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
-                    try { Input.SetSprintMode(v); } catch (Exception e) { MessageBox.Show(this, "바꾸지 못했습니다: " + e.Message, "스까런처"); }
-                    ShowPage("pad");
-                });
-            }
-            Note("기본 키(bindings.ini): WASD 이동, 마우스 1:1 시점, 왼쪽 클릭 사격(RT), 오른쪽 클릭 조준(LT), Shift 달리기, Space 점프(X), R/Backspace 취소·재장전(B), F 차 타기(Y), Enter 확인(A), Tab 무기 휠(LB), Q 엄폐(RB), Ctrl 웅크리기(LS), 휠 누르기(RS), Esc 메뉴, V 시점, 방향키 십자키.", Theme.Muted);
+        Sub("마우스·키보드");
+        bool mo = Input.MouseOn, kbOff = !mo && Input.KbmOff;
+        Note(mo ? "✔ 스까 상황별 키보드·마우스를 씁니다 (빌드 자체 키보드·마우스는 꺼 둠)." : kbOff ? "✔ 키보드·마우스를 끕니다 (패드만)." : "빌드 자체 키보드·마우스를 씁니다 (기본).", mo || kbOff ? Theme.Mint : Theme.Label);
+        Choice(new[] { new[] { "0", "빌드 기능 쓰기", "170" }, new[] { "1", "스까 상황별 키 쓰기", "200" }, new[] { "2", "끄기 (패드만)", "150" } }, mo ? "1" : kbOff ? "2" : "0", v => {
+            if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
+            Conf.Set("skka-input", v == "1" ? "1" : "0");
+            Conf.Set("kbm-off", v == "2" ? "1" : "0");
+            try { if (Cnf.Ok) Bundled.Install(Cnf.Folder); } catch { }
+            ShowPage("pad");
+        });
+        Note("빌드 기능: dilih·DelusionFix는 빌드 폴더의 bindings.ini로 키보드·마우스를 씁니다. CNF 원본은 키보드·마우스 조작이 없습니다." + "\n"
+            + "스까 상황별 키: 스까런처 입력 DLL(bin" + "\\" + "xinput1_4.dll)이 키보드를 패드처럼 넣고 마우스로 카메라를 1:1로 돌립니다. 걷기·조준·차량·자전거·항공기마다 키를 따로 정하고, 게임 안 F4 치트 → '키 배치'에서 바로 바꿀 수 있습니다. 켜면 빌드 자체 키보드·마우스는 겹치지 않게 꺼집니다. 마우스 풀기 F6, 감도 [ ]." + "\n"
+            + "끄기 (패드만): 게임 조작은 패드로만 합니다. 키보드로 캐릭터가 움직이거나 마우스로 시점이 돌지 않습니다. F4 치트, F9·F10 빌드 메뉴는 그대로 키보드로 씁니다. 빌드가 지원할 때만 됩니다 (dilih·DelusionFix). 패드를 누르기 전까지는 빌드의 기본 키보드 몇 개가 먹을 수 있습니다.", Theme.Muted);
+        if (mo) {
+            Row(new[] { Btn("키 배치 파일 열기", 180, Theme.Border, delegate { OpenBindings(); }) });
+            float sens = Input.Sens;
+            var sl = new Label { Text = "마우스 감도", AutoSize = true, ForeColor = Theme.Text, Location = new Point(P(24), y + P(8)) };
+            var track = new TrackBar { Minimum = 1, Maximum = 50, TickFrequency = 5, Value = Math.Max(1, Math.Min(50, (int)Math.Round(sens * 10))), Location = new Point(P(130), y), Width = P(320), BackColor = Theme.Bg };
+            var val = new Label { AutoSize = true, ForeColor = Theme.Cyan, Location = new Point(P(460), y + P(8)) };
+            Action show = () => val.Text = (track.Value / 10.0f).ToString("0.0") + "배" + (track.Value == 10 ? " (기본)" : "");
+            show();
+            track.ValueChanged += delegate { show(); try { Input.SetSens(track.Value / 10.0f); } catch { } };
+            var inv = new CheckBox { Text = "위아래 반전", Checked = Input.InvertY, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Location = new Point(P(620), y + P(6)) };
+            inv.CheckedChanged += delegate { try { Input.SetInvertY(inv.Checked); } catch { } };
+            body.Controls.Add(sl); body.Controls.Add(track); body.Controls.Add(val); body.Controls.Add(inv);
+            y += P(56);
         }
 
-        Sub("게임패드 (Xbox · DualSense · DualShock 4)");
-        if (enh) {
-            bool ps = Conf.Get("ps", "1") == "1";
-            Note("PS 패드 직접 읽기 (LARP_DUALSENSE)", Theme.Label);
-            Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, ps ? "1" : "0", v => { Conf.Set("ps", v); ShowPage("pad"); });
-            Note("USB·블루투스 DualSense·DualShock 4를 직접 읽습니다. Steam 입력이나 DS4Windows를 쓰는 중이면 꺼 주세요 (이중 입력 방지).", Theme.Muted);
-            if (ps) {
-                Note("듀얼센스 어댑티브 트리거 (LARP_DS_TRIGGERS)", Theme.Label);
-                Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("triggers", "1"), v => { Conf.Set("triggers", v); ShowPage("pad"); });
-                Note("듀얼센스 햅틱 진동 (LARP_DS_HAPTICS)", Theme.Label);
-                Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("haptics", "1"), v => { Conf.Set("haptics", v); ShowPage("pad"); });
-            }
-            Note("게임 속 버튼 아이콘 (LARP_PROMPTS)", Theme.Label);
-            Choice(new[] {
-                new[] { "auto", "자동", "105" },
-                new[] { "playstation", "PS (○×□△)", "145" },
-                new[] { "xbox", "Xbox (ABXY)", "145" },
-                new[] { "keys", "키보드", "110" },
-            }, Conf.Get("prompts", "auto"), v => { Conf.Set("prompts", v); ShowPage("pad"); });
-        } else {
-            Note("Xbox 패드와 DualSense·DualShock 4(USB·블루투스)를 별도 설정 없이 직접 읽습니다. DS4Windows나 Steam 입력을 쓰고 있다면 꺼 주세요.", Theme.Muted);
-        }
+        Sub("PS 컨트롤러 (듀얼센스 · 듀얼쇼크4)");
+        Note("패드는 고른 빌드가 직접 읽습니다. dilih·DelusionFix는 듀얼센스·듀얼쇼크4를 바로 인식합니다 (USB·블루투스, 이때 Steam 입력·DS4Windows는 끄세요). CNF 원본은 PS 패드를 직접 못 읽어서 Steam 입력이나 DS4Windows가 필요합니다." + "\n" + "아래 두 가지는 지원하는 빌드(dilih·DelusionFix)에만 적용됩니다.", Theme.Muted);
+        Sub("듀얼센스 어댑티브 트리거");
+        Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("triggers", "1"), v => { Conf.Set("triggers", v); ShowPage("pad"); });
+        Note("게임의 트리거 저항·진동 효과를 듀얼센스 L2/R2로 보냅니다 (총 쏠 때 걸리는 느낌 등).", Theme.Muted);
+        Sub("게임 속 버튼 표시");
+        Choice(new[] { new[] { "auto", "자동", "120" }, new[] { "playstation", "PS (○×□△)", "160" }, new[] { "xbox", "Xbox (ABXY)", "160" } }, Conf.Get("prompts", "auto"), v => { Conf.Set("prompts", v); ShowPage("pad"); });
+        Note("자동: 시작할 때 PS 컨트롤러가 연결돼 있으면 게임 속 버튼 아이콘을 PS 모양으로 바꿉니다.", Theme.Muted);
 
-        Sub("GPU · 업스케일러 라이브러리 도구");
-        string libStatus = "DLSS: " + (Cnf.HasDlss ? "✔ 있음" : "없음")
-            + "  ·  Streamline (DLSS FG): " + (Cnf.HasStreamline ? "✔ 있음" : "없음")
-            + "  ·  FSR: " + (Cnf.HasFsr ? "✔ 있음" : "없음");
-        Note(libStatus, Cnf.HasDlss && Cnf.HasFsr ? Theme.Mint : Theme.Label);
-        Note("RTX 40·50 카드에서 DLSS 프레임 생성을 쓰려면 bin\\streamline이 필요합니다 (RTX 3070 등 30 시리즈에서는 DLSS 업스케일링 + FSR 프레임 생성을 권장합니다).", Theme.Muted);
-        var toolBtns = new List<Button>();
-        if (File.Exists(Cnf.ConfigureCmd) && (!Cnf.HasDlss || !Cnf.HasStreamline || !Cnf.HasFsr)) {
-            toolBtns.Add(Btn("configure.cmd 실행 (라이브러리 받기)", 280, Theme.Cyan, delegate {
-                try { Process.Start(new ProcessStartInfo(Cnf.ConfigureCmd) { WorkingDirectory = Cnf.Folder, UseShellExecute = true }); }
-                catch (Exception e) { MessageBox.Show(this, "실행하지 못했습니다: " + e.Message, "스까런처"); }
-            }));
-        }
-        if (Cnf.HasGpuFixer) {
-            toolBtns.Add(Btn("LarpGpuFixer.exe 실행 (GPU 점검)", 260, Theme.Border, delegate {
-                try { Process.Start(new ProcessStartInfo(Cnf.GpuFixer) { Arguments = "\"" + Cnf.Folder + "\"", WorkingDirectory = Cnf.Folder, UseShellExecute = true }); }
-                catch (Exception e) { MessageBox.Show(this, "실행하지 못했습니다: " + e.Message, "스까런처"); }
-            }));
-        }
-        if (toolBtns.Count > 0) Row(toolBtns.ToArray());
-
-        Sub("엔비디아 드라이버 설정 (셰이더 힙)");
-        NvStatus nv = Nvidia.Inspect();
-        string nvMsg = nv.State == "ok" ? "✔ 적용되어 있습니다 (" + nv.Detail + ")"
-            : nv.State == "no_nvidia" ? "엔비디아 그래픽 드라이버가 감지되지 않았습니다."
-            : Nvidia.Applied ? "✔ 이전 적용 기록 있음 (" + Conf.Get("nvidia-at", "") + ")."
-            : "아직 적용되지 않았습니다.";
-        Color nvColor = nv.State == "ok" || Nvidia.Applied ? Theme.Mint : nv.State == "no_nvidia" ? Theme.Muted : Theme.Label;
-        Note(nvMsg, nvColor);
-        Note("드라이버의 'Larp (shader heap)' 프로필(0x001ABC0F)을 1024~2048 MiB로 높여 장치 손실 충돌을 방지합니다. 8GB 카드(RTX 3070 등)는 1024 MB도 충분합니다.", Theme.Muted);
-
+        Sub("엔비디아 드라이버 설정 (cnf 권장)");
+        bool done = Nvidia.Applied;
+        Note(done ? "✔ 적용했습니다 (" + Conf.Get("nvidia-at", "") + ")." : "아직 적용하지 않았습니다.", done ? Theme.Mint : Theme.Label);
+        Note("드라이버에 'cnf' 프로필을 만들고 larp.exe·게임 exe에만 '셰이더 힙 크기'를 기본 512MB에서 1GB(0x40000000)로 늘립니다 (설정 번호 0x001ABC0F). "
+            + "셰이더가 아주 많은 이 게임에서 셰이더 공간이 모자라 생기는 끊김·오류를 줄이려는 설정입니다. 다른 게임과 스까폭스에는 영향이 없습니다.\n"
+            + "누르면 NVIDIA Profile Inspector(GitHub 공식 v3.0.2.3)를 받아서 자동으로 넣습니다. Windows 권한 확인 창이 뜨면 '예'를 눌러 주세요.", Theme.Muted);
         var status = new Label { AutoSize = true, ForeColor = Theme.Cyan, Location = new Point(P(24), y + P(50)) };
-        if (caps.HasNvProfileHyphen) {
-            var b1024 = Btn("1024 MB 적용 (8GB 권장)", 200, Theme.Pink, null);
-            var b2048 = Btn("2048 MB 적용 (12GB+)", 190, Theme.Border, null);
-            Action<int> runMb = delegate(int mb) {
-                b1024.Enabled = false; b2048.Enabled = false;
-                status.ForeColor = Theme.Cyan; status.Text = "larp nv-profile --mb " + mb + " 실행 중... (권한 창에서 '예')";
-                var work = new System.Threading.Thread(delegate() {
-                    try {
-                        int code = Nvidia.ApplyEnhanced(mb);
-                        if (code == 0) {
-                            Conf.Set("nvidia", "1"); Conf.Set("nvidia-at", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
-                            BeginInvoke((Action)delegate { ShowPage("pad"); MessageBox.Show(this, mb + " MiB로 적용했습니다.", "스까런처"); });
-                        } else {
-                            BeginInvoke((Action)delegate { b1024.Enabled = true; b2048.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "적용 실패 (코드 " + code + ")."; });
-                        }
-                    } catch (System.ComponentModel.Win32Exception) {
-                        BeginInvoke((Action)delegate { b1024.Enabled = true; b2048.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "권한 확인 창에서 취소했습니다."; });
-                    } catch (Exception e) {
-                        BeginInvoke((Action)delegate { b1024.Enabled = true; b2048.Enabled = true; status.ForeColor = Theme.Coral; status.Text = "실패: " + e.Message; });
-                    }
-                });
-                work.IsBackground = true; work.Start();
-            };
-            b1024.Click += delegate { runMb(1024); };
-            b2048.Click += delegate { runMb(2048); };
-            Row(new[] { b1024, b2048, Btn("Profile Inspector", 170, Theme.Border, OpenProfileInspector) });
-        } else {
-            var apply = Btn(nv.State == "ok" ? "다시 적용" : "자동 적용", 160, Theme.Pink, null);
-            apply.Click += delegate {
-                if (nv.State == "no_nvidia" && !Nvidia.HasCard && MessageBox.Show(this, "엔비디아 드라이버를 찾지 못했습니다. 그래도 진행할까요?", "스까런처", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-                apply.Enabled = false;
-                Action<string> say = t => BeginInvoke((Action)delegate { status.ForeColor = Theme.Cyan; status.Text = t; });
-                var work = new System.Threading.Thread(delegate() {
-                    try {
-                        if (caps.HasNvProfileStock) {
-                            say("larp nvprofile 실행 중... (권한 확인 창에서 '예')");
-                            int code = Nvidia.ApplyBuiltIn();
-                            if (code == 0) {
-                                Conf.Set("nvidia", "1"); Conf.Set("nvidia-at", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
-                                BeginInvoke((Action)delegate { ShowPage("pad"); MessageBox.Show(this, "적용했습니다. 다음 게임 실행부터 쓰입니다.", "스까런처"); });
-                                return;
-                            }
-                        }
-                        Nvidia.Download(say);
-                        string nip = Nvidia.WriteProfile();
-                        say("드라이버에 넣는 중... (권한 확인 창에서 '예')");
-                        int imp = Nvidia.Import(nip);
-                        if (imp == 0) {
-                            Conf.Set("nvidia", "1"); Conf.Set("nvidia-at", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
-                            BeginInvoke((Action)delegate { ShowPage("pad"); MessageBox.Show(this, "적용했습니다. 다음 게임 실행부터 쓰입니다.", "스까런처"); });
-                        } else BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "적용하지 못했습니다 (코드 " + imp + ")."; });
-                    } catch (System.ComponentModel.Win32Exception) {
-                        BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "권한 확인 창에서 취소했습니다."; });
-                    } catch (Exception e) {
-                        BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Coral; status.Text = "실패: " + e.Message; });
-                    }
-                });
-                work.IsBackground = true; work.Start();
-            };
-            Row(new[] { apply, Btn("Profile Inspector 수동 열기", 220, Theme.Border, OpenProfileInspector) });
-        }
+        var apply = Btn(done ? "다시 적용" : "자동 적용", 160, Theme.Pink, null);
+        apply.Click += delegate {
+            if (!Nvidia.HasCard && MessageBox.Show(this, "엔비디아 드라이버를 찾지 못했습니다. 그래도 진행할까요?", "스까런처", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
+            apply.Enabled = false;
+            Action<string> say = t => BeginInvoke((Action)delegate { status.ForeColor = Theme.Cyan; status.Text = t; });
+            var work = new System.Threading.Thread(delegate() {
+                try {
+                    Nvidia.Download(say);
+                    string nip = Nvidia.WriteProfile();
+                    say("드라이버에 넣는 중... (권한 확인 창에서 '예')");
+                    int code = Nvidia.Import(nip);
+                    if (code == 0) {
+                        Conf.Set("nvidia", "1"); Conf.Set("nvidia-at", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
+                        BeginInvoke((Action)delegate { ShowPage("pad"); MessageBox.Show(this, "적용했습니다. 다음 게임 실행부터 쓰입니다.\n(처음 한 번은 파이프라인을 다시 만들 수 있습니다)", "스까런처"); });
+                    } else BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "적용하지 못했습니다 (코드 " + code + "). '수동으로 열기'로 직접 해 주세요."; });
+                } catch (System.ComponentModel.Win32Exception) {
+                    BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "권한 확인 창에서 취소했습니다."; });
+                } catch (Exception e) {
+                    BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Coral; status.Text = "실패: " + e.Message; });
+                }
+            });
+            work.IsBackground = true; work.Start();
+        };
+        Row(new[] {
+            apply,
+            Btn("원래대로", 140, Theme.Border, delegate {
+                if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 해 주세요.", "스까런처"); return; }
+                if (MessageBox.Show(this, "엔비디아 드라이버의 셰이더 힙 설정(0x001ABC0F)을 지워서 드라이버 기본값으로 되돌릴까요?" + "\n" + "\n"
+                        + "스까런처의 '자동 적용'과 처음 게임 시작 때 넣은 설정이 모두 지워집니다. 다른 드라이버 설정은 그대로입니다." + "\n"
+                        + "Windows 권한 확인 창이 뜨면 '예'를 눌러 주세요.", "스까런처", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                int code;
+                try { code = Nvidia.Revert(); } catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, "권한 확인 창에서 취소했습니다.", "스까런처"); return; }
+                if (code == 0) {
+                    Conf.Set("nvidia", ""); Conf.Set("heap-checked", "");
+                    ShowPage("pad");
+                    MessageBox.Show(this, "원래대로 되돌렸습니다. 다음 게임 실행부터 적용됩니다.", "스까런처");
+                } else MessageBox.Show(this, "되돌리지 못했습니다 (코드 " + code + "). 엔비디아 그래픽카드와 드라이버가 있는지 확인해 주세요.", "스까런처");
+            }),
+            Btn("수동으로 열기", 160, Theme.Border, delegate {
+                try { Nvidia.Download(t => { }); Process.Start(new ProcessStartInfo(Nvidia.Exe) { UseShellExecute = true, Verb = "runas" }); }
+                catch (Exception e) { MessageBox.Show(this, "열지 못했습니다: " + e.Message, "스까런처"); }
+            }),
+        });
         body.Controls.Add(status);
         y += P(30);
-        Note("같이 하면 좋은 것: 엔비디아 제어판 → 3D 설정 관리 → '셰이더 캐시 크기'를 '무제한'으로 설정하세요.", Theme.Label);
+        Note("같이 하면 좋은 것: 엔비디아 제어판 → 3D 설정 관리 → '셰이더 캐시 크기'를 '무제한'으로 (매번 파이프라인 만드는 시간이 줄어듭니다).", Theme.Label);
     }
 
-    void AddSensitivityRow() {
-        float sens = Input.Sens;
-        var sl = new Label { Text = "마우스 감도", AutoSize = true, ForeColor = Theme.Text, Location = new Point(P(24), y + P(8)) };
-        var track = new TrackBar { Minimum = 1, Maximum = 50, TickFrequency = 5, Value = Math.Max(1, Math.Min(50, (int)Math.Round(sens * 10))), Location = new Point(P(130), y), Width = P(300), BackColor = Theme.Bg };
-        var val = new Label { AutoSize = true, ForeColor = Theme.Cyan, Location = new Point(P(440), y + P(8)) };
-        Action show = () => val.Text = (track.Value / 10.0f).ToString("0.0") + "배" + (track.Value == 10 ? " (기본)" : "");
-        show();
-        track.ValueChanged += delegate { show(); try { Input.SetSens(track.Value / 10.0f); } catch { } };
-        var inv = new CheckBox { Text = "위아래 반전 (InvertY)", Checked = Input.InvertY, AutoSize = true, ForeColor = Theme.Text, BackColor = Theme.Bg, Location = new Point(P(540), y + P(6)) };
-        inv.CheckedChanged += delegate { try { Input.SetInvertY(inv.Checked); } catch { } };
-        body.Controls.Add(sl); body.Controls.Add(track); body.Controls.Add(val); body.Controls.Add(inv);
-        y += P(48);
-    }
-
-    void OpenProfileInspector(object sender, EventArgs e) {
-        try { Nvidia.Download(t => { }); Process.Start(new ProcessStartInfo(Nvidia.Exe) { UseShellExecute = true, Verb = "runas" }); }
-        catch (Exception ex) { MessageBox.Show(this, "열지 못했습니다: " + ex.Message, "스까런처"); }
-    }
-
+    /// 키 배치 파일 열기: 없으면 만들고, .ini에 연결된 편집기로 → 안 되면 메모장(전체 경로) → 안 되면 폴더.
+    /// (Windows 11의 새 메모장은 "notepad.exe"로 바로 부르면 "Access is denied"가 나는 PC가 있음)
     void OpenBindings() {
-        string file = Input.ActiveFile;
-        try { if (Cnf.IsEnhanced) Input.EnsureControls(); else Input.EnsureBindings(); }
+        string file = Input.KeyFile;
+        try { if (!File.Exists(file)) { if (Input.OldKeys) Input.WriteOldBindings(); else Input.WriteDefaultBindings(); } }
         catch (Exception e) {
             MessageBox.Show(this, "키 배치 파일을 만들지 못했습니다: " + e.Message + "\n\nCNF 폴더에 쓰기 권한이 없는 곳(Program Files 등)이면 다른 폴더에 설치해 주세요.\n" + file, "스까런처");
             return;
@@ -1798,67 +1760,49 @@ sealed class MainForm : Form {
         catch (Exception e) { MessageBox.Show(this, "열지 못했습니다: " + e.Message + "\n" + file, "스까런처"); }
     }
 
-    void SetMouseOn(bool on) {
+    void SetInput(bool? dualsense, bool? mouse) {
         if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
-        try { Input.SetMouseOn(on); } catch (Exception e) { MessageBox.Show(this, "바꾸지 못했습니다: " + e.Message, "스까런처"); }
+        try { Input.Set(dualsense, mouse); } catch (Exception e) { MessageBox.Show(this, "바꾸지 못했습니다: " + e.Message, "스까런처"); }
         ShowPage("pad");
     }
 
     // ---- 경로 ----
     void PathsPage() {
         Head("경로");
-        Sub("CNF / DelusionFix 폴더");
-        Note(Cnf.Ok ? "✔ " + Cnf.Folder : "⚠ 지정되지 않았거나 bin\\larp.exe가 없습니다." + (Cnf.Folder.Length > 0 ? "\n" + Cnf.Folder : ""), Cnf.Ok ? Theme.Mint : Theme.Amber);
-        if (Cnf.Ok) {
-            string bi = Cnf.BuildInfo;
-            if (bi.Length > 0) Note(bi, Theme.Label);
-            var caps = Cnf.Caps;
-            string modeDesc = caps.IsEnhanced
-                ? "감지된 모드: DelusionFix / Enhanced (" + (caps.HasLangKo ? "한글 오버레이 · " : "") + (caps.HasNvProfileHyphen ? "nv-profile · " : "") + "controls.ini · F4 메뉴)"
-                : "감지된 모드: 공식 CNF (bindings.ini · nvprofile)";
-            Note(modeDesc, Theme.Cyan);
-        }
-        Note("larp 압축을 푼 폴더입니다 (bin\\larp.exe, options.ini가 있는 폴더). 셰이더 캐시(cache), 세이브(data), 로그(logs)도 이 폴더에 생깁니다.", Theme.Muted);
+        Sub("larp 빌드 폴더");
+        Note(Cnf.Ok ? "✔ " + Cnf.BuildName + "\n" + Cnf.Folder : "⚠ 지정되지 않았거나 bin\\larp.exe가 없습니다." + (Cnf.Folder.Length > 0 ? "\n" + Cnf.Folder : ""), Cnf.Ok ? Theme.Mint : Theme.Amber);
+        Note("CNF 원본, dilih, DelusionFix처럼 받은 빌드의 압축을 푼 폴더입니다 (bin\\larp.exe가 있는 폴더). 버전 상관없이 고르면 됩니다. 셰이더 캐시(cache)와 로그(logs)는 빌드 폴더마다 따로 생기고, 세이브는 처음 쓰던 곳을 계속 씁니다.", Theme.Muted);
         Row(new[] {
-            Btn("변경", 120, Theme.Cyan, delegate {
-                string at = FolderPicker.Pick(this, "CNF / DelusionFix 폴더 (bin\\larp.exe가 있는 폴더)", Cnf.Folder);
-                if (at == null) return;
-                if (!Cnf.IsCnf(at) && Cnf.IsCnf(Path.GetDirectoryName(at))) at = Path.GetDirectoryName(at);
-                if (!Cnf.IsCnf(at)) { MessageBox.Show(this, "그 폴더에는 bin\\larp.exe가 없습니다.\n" + at, "스까런처"); return; }
-                Conf.Set("cnf", at); ShowPage("paths");
-            }),
+            Btn("다른 빌드 폴더 고르기", 200, Theme.Cyan, delegate { PickBuild(); }),
+            Btn("빌드 zip 풀기", 160, Theme.Border, delegate { PickBuildZip(); }),
             Btn("폴더 열기", 130, Theme.Border, delegate { if (Cnf.Ok) Process.Start("explorer.exe", "\"" + Cnf.Folder + "\""); }),
-            Btn(Cnf.Ok ? "CNF 고치기" : "CNF 설치", 150, Cnf.Ok ? Theme.Border : Theme.Pink, delegate { InstallCnf(false); }),
         });
-        Note(Cnf.Ok
-            ? "게임을 시작할 때는 빠진 런타임·치트 데이터 파일만 보충하며, 기존 larp.exe · SDL3.dll · 설정 파일은 절대 덮어쓰지 않습니다."
-            : "폴더가 없으면 'CNF 설치'를 누르세요. 스까런처에 DelusionFix 1.3.4 한글·F4판이 들어 있습니다.", Cnf.Ok ? Theme.Muted : Theme.Amber);
 
-        if (Cnf.Ok && Cnf.HasOldAmdExe) {
-            Note("⚠ 구버전 bin\\larp-amd.exe가 남아 있습니다. 신버전에서는 쓰이지 않으므로 정리하는 것을 권장합니다.", Theme.Amber);
-            Row(new[] {
-                Btn("구버전 larp-amd.exe 정리", 220, Theme.Border, delegate {
-                    if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 정리해 주세요.", "스까런처"); return; }
-                    try {
-                        string src = Path.Combine(Path.Combine(Cnf.Folder, "bin"), "larp-amd.exe");
-                        string dst = src + ".old";
-                        if (File.Exists(dst)) File.Delete(dst);
-                        File.Move(src, dst);
-                        MessageBox.Show(this, "bin\\larp-amd.exe를 larp-amd.exe.old로 치웠습니다.", "스까런처");
-                    } catch (Exception e) {
-                        MessageBox.Show(this, "정리하지 못했습니다: " + e.Message, "스까런처");
-                    }
-                    ShowPage("paths");
-                }),
-            });
+        if (Cnf.Ok) {
+            Sub("부속 파일 (DirectX 12 · SDL3 · DLSS · 스트림라인 · FSR)");
+            string lbin = Path.Combine(Cnf.Folder, "bin");
+            var miss = Libraries.MissingSets(lbin);
+            string state = "";
+            foreach (var s in Libraries.Sets) state += (Libraries.Missing(lbin, s).Count == 0 ? "✔ " : "✖ ") + s.What + "\n";
+            Note(state.TrimEnd(), miss.Count == 0 ? Theme.Mint : Theme.Amber);
+            Note("빌드의 configure.cmd가 받는 파일을 스까런처가 대신 받습니다 (NVIDIA·AMD 공식 GitHub, SHA-256 확인, 관리자 권한 필요 없음). DLSS 프레임 생성은 스트림라인이 있어야 됩니다. 클라우드 PC처럼 cmd 파일을 못 돌리는 곳에서 쓰세요.", Theme.Muted);
+            if (miss.Count > 0) Row(new[] { Btn(fetching ? "받는 중..." : "빠진 파일 받기", 180, Theme.Pink, delegate { Conf.Set("libs-skip|" + Cnf.Folder, ""); FetchLibraries(Libraries.MissingSets(lbin), null); }) });
+        }
+
+        if (Cnf.Ok) {
+            Sub("셰이더 캐시");
+            long cacheMb = ShaderCache.SizeMb(Cnf.Folder);
+            Note("이 빌드 폴더의 셰이더 캐시: " + (cacheMb > 0 ? cacheMb.ToString("N0") + " MB" : "없음") + " (cache\\shaders, cache\\pipelines\\blobs-*)", Theme.Label);
+            Note("빌드를 새 버전으로 덮어썼을 때 쓰세요 (DelusionFix 1.5.2처럼 개발자가 셰이더 캐시를 새로 만들라고 권장할 때). 세이브와 설정(data), 나머지 캐시는 그대로 둡니다. 초기화한 뒤 첫 실행은 셰이더를 다시 만드느라 오래 걸리고, 다 만들 때까지 타이틀에서 키보드·패드가 안 먹습니다. 엔비디아 드라이버 셰이더 캐시와는 다른 것입니다.", Theme.Muted);
+            Row(new[] { Btn("셰이더 캐시 초기화", 200, Theme.Border, delegate { ResetShaderCache(); }) });
         }
 
         Sub("게임 폴더");
         Note(Cnf.GameOk ? "✔ " + Cnf.GameFolder : "⚠ " + (Cnf.GameFolder.Length > 0 ? Cnf.GameFolder + " 에 " + Cnf.GameExe + "가 없습니다." : "지정되지 않았습니다."), Cnf.GameOk ? Theme.Mint : Theme.Amber);
-        Note(Cnf.GameExe + "가 있는 폴더입니다. options.ini(game_dir)와 game-dir.txt에 함께 저장됩니다.", Theme.Muted);
+        Note(Cnf.GameExe + "가 있는 폴더입니다. 빌드 폴더의 game-dir.txt에도 적어 둡니다 (configure.cmd와 같은 파일).", Theme.Muted);
         Row(new[] {
             Btn("변경", 120, Theme.Cyan, delegate {
-                if (!Cnf.Ok) { MessageBox.Show(this, "CNF 폴더를 먼저 지정해 주세요.", "스까런처"); return; }
+                if (!Cnf.Ok) { MessageBox.Show(this, "빌드 폴더를 먼저 골라 주세요.", "스까런처"); return; }
                 string at = FolderPicker.Pick(this, Cnf.GameExe + "가 있는 게임 폴더", Cnf.GameFolder);
                 if (at == null) return;
                 if (!File.Exists(Path.Combine(at, Cnf.GameExe))) { MessageBox.Show(this, "그 폴더에는 " + Cnf.GameExe + "가 없습니다.\n" + at, "스까런처"); return; }
@@ -1868,8 +1812,8 @@ sealed class MainForm : Form {
         });
 
         Sub("세이브·설정 폴더 (data)");
-        Note((Cnf.DataCustom ? "직접 지정: " : "기본 (폴더 안): ") + Cnf.Data, Theme.Mint);
-        Note("세이브와 게임 설정(settings.ini)이 들어가는 폴더입니다.", Theme.Muted);
+        Note((Cnf.DataCustom ? "직접 지정: " : "기본 (빌드 폴더 안): ") + Cnf.Data, Theme.Mint);
+        Note("세이브와 게임 설정(settings.ini)이 들어가는 폴더입니다. 바꾸면 지금 폴더의 내용을 새 폴더로 옮길지 묻습니다. CNF를 새 버전으로 바꿔도 세이브가 그대로 남게 다른 곳에 두면 편합니다.", Theme.Muted);
         Row(new[] {
             Btn("변경", 120, Theme.Cyan, delegate { MoveData(FolderPicker.Pick(this, "세이브·설정을 둘 폴더", Cnf.Data)); }),
             Btn("기본으로", 130, Theme.Border, delegate { if (Cnf.Ok) MoveData(Path.Combine(Cnf.Folder, "data")); }),
@@ -1886,8 +1830,23 @@ sealed class MainForm : Form {
         });
     }
 
+    /// 빌드 폴더의 셰이더 캐시(cache\shaders, cache\pipelines\blobs-*)를 지움 (DelusionFix 안내와 같이).
+    void ResetShaderCache() {
+        if (!Cnf.Ok) return;
+        if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 초기화해 주세요.", "스까런처"); return; }
+        long mb = ShaderCache.SizeMb(Cnf.Folder);
+        if (mb <= 0) { MessageBox.Show(this, "지울 셰이더 캐시가 없습니다.", "스까런처"); return; }
+        if (MessageBox.Show(this, "이 빌드의 셰이더 캐시 " + mb.ToString("N0") + " MB를 지울까요?\n\n" + Cnf.Folder + "\n\n세이브와 설정은 그대로 남습니다. 다음 실행은 셰이더를 다시 만드느라 오래 걸리고, 다 만들 때까지 타이틀에서 입력이 안 먹습니다.", "셰이더 캐시 초기화", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+        Cursor = Cursors.WaitCursor;
+        string err = ShaderCache.Reset(Cnf.Folder);
+        Cursor = Cursors.Default;
+        MessageBox.Show(this, err == null ? "셰이더 캐시를 지웠습니다. 다음 실행 때 새로 만듭니다." : "일부를 지우지 못했습니다: " + err, "스까런처");
+        ShowPage("paths");
+    }
+
     Button Btn(string text, int w, Color c, EventHandler click) { var b = Ui.Button(text, w, 40, c, s); if (click != null) b.Click += click; return b; }
 
+    /// 세이브·설정 폴더를 `to`로: 지금 폴더에 내용이 있으면 옮길지 묻습니다.
     void MoveData(string to) {
         if (to == null) return;
         if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
@@ -1932,12 +1891,14 @@ sealed class MainForm : Form {
 static class Program {
     [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
     [STAThread]
-    static void Main(string[] args) {
+    static int Main(string[] args) {
+        if (args.Length == 1 && args[0] == "--nv-revert") return Nvidia.RevertNow();
         try { SetProcessDPIAware(); } catch { }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        // --page <start|graphics|saves|pad|paths>: that tab first.
+        // --page <start|graphics|saves|paths>: that tab first.
         Application.Run(new MainForm(args.Length == 2 && args[0] == "--page" ? args[1] : null));
+        return 0;
     }
 }
 

@@ -68,7 +68,7 @@ static BOOL given[5][B_COUNT];
 static const char *defaults =
     // IndianStalker/larp-mouse-keyboard 기준 (다너 기본 bindings.ini + 다너의 보조 키).
     "MoveUp = W\nMoveDown = S\nMoveLeft = A\nMoveRight = D\nRT = Mouse1, C\nLT = Mouse2, Z\nA = Shift, Enter\nB = R, Backspace\nX = Space, X\nY = F, Y\nLB = Tab\nRB = Q, E\nLS = Ctrl\nRS = Mouse3, H\nMenu = Esc\nView = V\nDpadUp = Up\nDpadDown = Down\nDpadLeft = Left\nDpadRight = Right\nLookUp = I\nLookDown = K\nLookLeft = J\nLookRight = L\n"
-    "[차량]\nRT = W, C\nLT = S, Z\nMoveUp = LShift\nMoveDown = LCtrl\nRB = Mouse1, Q, E\nLB = Mouse2, Tab\n"
+    "[차량]\nRT = W\nLT = S\nMoveUp = LShift\nMoveDown = LCtrl\nRB = Mouse1\nLB = Tab\n"
     "[비행]\nRT = Mouse1, C\nLT = Mouse2, Z\nMoveUp = W\nMoveDown = S\nRB = Q, E\nLB = Tab\n";
 
 static int KeyCode(const char *n) {
@@ -102,10 +102,12 @@ static void ParseBindings(const char *text) {
         char *head = line;
         while (*head == ' ' || *head == '\t') head++;
         if (*head == '[') {
-            if (strstr(head, "차량") || strstr(head, "운전") || strstr(head, "drive") || strstr(head, "Drive")) sec = 1;
-            else if (strstr(head, "비행") || strstr(head, "항공") || strstr(head, "fly") || strstr(head, "Fly") || strstr(head, "air")) sec = 2;
-            else if (strstr(head, "자전거") || strstr(head, "bicycle") || strstr(head, "Bicycle") || strstr(head, "bike")) sec = 3;
-            else if (strstr(head, "조준") || strstr(head, "aim") || strstr(head, "Aim")) sec = 4;
+            // 영어 이름은 대소문자 구분 없이 ([Vehicle], [DRIVING] 등).
+            for (char *c = head; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c - 'A' + 'a');
+            if (strstr(head, "자전거") || strstr(head, "bicycle") || strstr(head, "bike") || strstr(head, "cycle")) sec = 3;
+            else if (strstr(head, "비행") || strstr(head, "항공") || strstr(head, "fly") || strstr(head, "flight") || strstr(head, "air") || strstr(head, "plane") || strstr(head, "heli")) sec = 2;
+            else if (strstr(head, "차량") || strstr(head, "운전") || strstr(head, "drive") || strstr(head, "vehicle") || strstr(head, "car")) sec = 1;
+            else if (strstr(head, "조준") || strstr(head, "aim")) sec = 4;
             else sec = 0;
             continue;
         }
@@ -121,7 +123,8 @@ static void ParseBindings(const char *text) {
         memset(keys[sec][b], 0, sizeof keys[sec][b]);
         given[sec][b] = TRUE;
         int k = 0;
-        for (char *tok = strtok(list, ","); tok && k < KEYS; tok = strtok(NULL, ",")) {
+        // 키 여러 개: 쉼표로 나누지만, 마침표·세미콜론·슬래시를 잘못 찍어도 받아 줌 (키 이름에는 이 기호가 없음).
+        for (char *tok = strtok(list, ",.;/"); tok && k < KEYS; tok = strtok(NULL, ",.;/")) {
             while (*tok == ' ' || *tok == '\t') tok++;
             for (char *e = tok + strlen(tok); e > tok && (e[-1] == ' ' || e[-1] == '\t' || e[-1] == '\r'); ) *--e = 0;
             int c = KeyCode(tok);
@@ -363,6 +366,29 @@ static BOOL Bound(int b) {
 }
 
 /// 키보드·마우스로 만든 패드 상태 (마우스가 잡혀 있을 때만).
+// ---- F4 치트(menyoo) 메뉴가 열려 있는지 ----
+// menyoo(bin\dxgi.dll)가 내보내는 MenyooDX12MenuOpen을 찾아 물어봄. 열려 있는 동안과 닫은 뒤 0.4초는
+// 키보드·마우스·패드를 게임에 보내지 않음 (DelusionFix는 패드를 SDL3로 따로 읽어서 menyoo가 못 막음).
+typedef DWORD (WINAPI *MenuOpenFn)(void);
+static MenuOpenFn menuOpen;
+static ULONGLONG menuLookedAt, menuClosedAt;
+BOOL MenuHold(void) {
+    ULONGLONG now = GetTickCount64();
+    if (!menuOpen && now - menuLookedAt > 2000) {
+        menuLookedAt = now;
+        HMODULE mods[512];
+        DWORD need = 0;
+        if (EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) {
+            DWORD n = need / sizeof(HMODULE);
+            if (n > 512) n = 512;
+            for (DWORD i = 0; i < n && !menuOpen; i++) menuOpen = (MenuOpenFn)GetProcAddress(mods[i], "MenyooDX12MenuOpen");
+        }
+    }
+    if (!menuOpen) return FALSE;
+    if (menuOpen()) { menuClosedAt = now; return TRUE; }
+    return menuClosedAt && now - menuClosedAt < 400;
+}
+
 BOOL KbmPad(XINPUT_GAMEPAD *g) {
     ZeroMemory(g, sizeof *g);
     if (!MouseOn || !keysOn || !KeysPart) return FALSE;
@@ -424,7 +450,7 @@ static ULONGLONG NowUs(void) {
 }
 
 static void Apply(ULONG_PTR block) {
-    if (!PtrOk(block) || !captured) { InterlockedExchange(&rawDx, 0); InterlockedExchange(&rawDy, 0); return; }
+    if (!PtrOk(block) || !captured || MenuHold()) { InterlockedExchange(&rawDx, 0); InterlockedExchange(&rawDy, 0); return; }
     BYTE *b = title;
     if (*(b + UI_FRONTEND_ACTIVE) || *(b + USER_PAUSE) || *(b + MENU_PAUSE) || *(b + SYS_PAUSE) || *(ULONGLONG *)(b + LOCAL_PLAYER) == 0) {
         InterlockedExchange(&rawDx, 0); InterlockedExchange(&rawDy, 0);
@@ -498,13 +524,21 @@ static void TryHook(void) {
     HMODULE mods[1024];
     DWORD need = 0;
     if (!EnumProcessModules(GetCurrentProcess(), mods, sizeof mods, &need)) return;
-    BYTE *found = NULL;
+    BYTE *found = NULL, *big = NULL;
     for (DWORD i = 0; i < need / sizeof(HMODULE) && !found; i++) {
         MODULEINFO mi;
         if (!GetModuleInformation(GetCurrentProcess(), mods[i], &mi, sizeof mi)) continue;
         if (mi.SizeOfImage < 0x0AC00000) continue;
         BYTE *at = (BYTE *)mi.lpBaseOfDll + LOOK_PULL;
         if (memcmp(at, prologue, 8) == 0) found = (BYTE *)mi.lpBaseOfDll;
+        else if (!big && at[0] == 0xE9) big = (BYTE *)mi.lpBaseOfDll; // 이미 다른 훅(jmp)이 걸린 게임 이미지
+    }
+    if (!found && big) {
+        // 시점 함수에 이미 다른 훅이 있음 (larp 자체 카메라 등): 카메라는 손대지 않고, 자리(차량 키)와 메뉴만 읽음.
+        title = big;
+        hooked = 2;
+        Log("mouse: camera function already hooked; keys and seats only");
+        return;
     }
     if (!found) return;
     HookAt(found);
@@ -513,6 +547,14 @@ static void TryHook(void) {
 /// 이미지 `found`의 시점 함수에 훅.
 static void HookAt(BYTE *found) {
     BYTE *fn = found + LOOK_PULL;
+    title = found; // 훅을 못 걸어도 자리(차량 키)·메뉴는 읽음
+    if (!LookPart) {
+        // 시점은 larp가 (다너식 1:1 카메라가 같은 함수에 훅을 걸므로 여기서는 걸지 않음). 자리(차량 등)만 읽음.
+        title = found;
+        hooked = 1;
+        Log("mouse: keys only, no camera hook (larp turns the camera)");
+        return;
+    }
     BYTE *stub = Near(fn, 4096);
     if (!stub) { hooked = 2; Log("mouse: no memory near the image for the hook"); return; }
     BYTE *p = stub;

@@ -64,6 +64,13 @@ static void Real(void) { InitOnceExecuteOnce(&realOnce, LoadReal, NULL, NULL); }
 extern BOOL MouseOn, DualSenseOn;
 void InputConfig(HINSTANCE self);
 BOOL KbmPad(XINPUT_GAMEPAD *g);
+BOOL MenuHold(void);
+/// 런처의 '치트 메뉴 열 때 패드 막기' (MIXFOX_CHEAT_PAD_BLOCK=0이면 끔).
+static BOOL PadBlock(void) {
+    static int v = -1;
+    if (v < 0) { char b[8] = {0}; DWORD n = GetEnvironmentVariableA("MIXFOX_CHEAT_PAD_BLOCK", b, sizeof b); v = !(n > 0 && b[0] == '0'); }
+    return v;
+}
 void StartMouse(void);
 
 // ---- 듀얼센스 ----
@@ -291,8 +298,11 @@ static DWORD Fill(XINPUT_STATE *s, BOOL guide) {
     EnterCriticalSection(&lock);
     g = pad;
     LeaveCriticalSection(&lock);
+    // F4 치트 메뉴가 열려 있으면 키보드·마우스는 게임에 안 보냄. 패드는 런처 설정(치트 메뉴 열 때 패드 막기)에 따라.
+    BOOL hold = MenuHold();
+    if (hold && PadBlock()) ZeroMemory(&g, sizeof g);
     // 듀얼센스와 키보드·마우스를 합침 (버튼은 둘 다, 트리거·스틱은 더 큰 쪽).
-    if (KbmPad(&k)) {
+    if (!hold && KbmPad(&k)) {
         g.wButtons |= k.wButtons;
         if (k.bLeftTrigger > g.bLeftTrigger) g.bLeftTrigger = k.bLeftTrigger;
         if (k.bRightTrigger > g.bRightTrigger) g.bRightTrigger = k.bRightTrigger;

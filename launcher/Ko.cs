@@ -13,7 +13,7 @@ static class Ko {
         { "upscaler_mode", new[] { "업스케일 모드", "DLSS·FSR 렌더링 크기: 품질 0.667, 균형 0.58, 성능 0.5, 울트라 성능 0.333배." } },
         { "upscaler_sharpening", new[] { "업스케일 선명도", "업스케일된 화면의 선명하게 하기 강도 (FSR은 FSR 자체, DLSS는 NIS)." } },
         { "frame_generation", new[] { "프레임 생성", "게임 프레임 사이에 그림을 끼워 넣음 (2배~4배, FSR은 2배까지). DLSS나 FSR 업스케일이 필요." } },
-        { "frame_generator", new[] { "프레임 생성 방식", "끼워 넣는 프레임을 만드는 쪽: 엔비디아 DLSS 또는 AMD FSR." } },
+        { "frame_generator", new[] { "프레임 생성 방식", "끼워 넣는 프레임을 만드는 쪽: 엔비디아 DLSS(RTX 40·50), AMD FSR(모든 카드, 2배까지), MVFG(DelusionFix 자체, 모든 카드, 2~4배)." } },
         { "reflex", new[] { "엔비디아 Reflex", "입력 지연 줄이기. 부스트는 그래픽카드 클럭도 최대로 유지. 엔비디아 전용." } },
         { "texture_detail", new[] { "텍스처 디테일", "텍스처를 1~2단계 낮춤. 한 단계마다 가까운 텍스처의 비디오 메모리를 약 3/4 절약. 비디오 메모리가 부족할 때." } },
         { "scaling_mode", new[] { "렌더링 배율 (게임 자체)", "게임 자체 렌더링 크기(출력 대비). DLSS·FSR을 쓰면 그쪽 크기가 대신 쓰입니다." } },
@@ -105,37 +105,26 @@ static class Ko {
         { "vrs_enabled", new[] { "가변 셰이딩(VRS)", "화면 일부를 낮은 밀도로 칠해 가볍게 함." } },
         { "timecycle_quality", new[] { "시간대 효과 품질", "시간대(낮·밤) 효과 품질." } },
         { "manual_mip_bias", new[] { "텍스처 선명도 보정", "텍스처 단계 보정 (음수면 더 선명, 양수면 더 흐림)." } },
-        // DelusionFix / Enhanced 확장 항목
-        { "language", new[] { "언어", "게임 안 F9/F10 메뉴 표시 언어 (ko = 한국어, auto = 자동)." } },
-        { "hud_placement", new[] { "HUD 위치", "와이드 화면에서 HUD가 배치되는 위치." } },
-        { "hud_scale", new[] { "HUD 크기", "게임 HUD 표시 크기." } },
-        { "exposure", new[] { "노출 (EV)", "실시간 화면 밝기 보정 (-2.0 ~ +2.0 EV). 재시작 없이 즉시 적용." } },
-        { "nvapi_cvv", new[] { "NVAPI CPU-가시 VRAM (CVV)", "Resizable BAR 환경에서 GPU_UPLOAD 대신 쓰는 선택형 설정 (기본 끔, 다음 실행 적용)." } },
-        { "first_person", new[] { "1인칭 시점", "도보·운전 중 1인칭 시점 (게임 안 F7로도 전환)." } },
     };
 
     /// 값의 한글 표시. 숫자나 모르는 값은 그대로.
     public static string Value(string v) {
         switch (v) {
             case "default": return "기본 (게임 값)";
-            case "auto": return "자동";
-            case "native": return "네이티브";
             case "off": return "끔";
             case "on": return "켬";
             case "low": return "낮음";
             case "medium": return "중간";
             case "high": return "높음";
             case "ultra": return "최고";
-            case "ultra quality": return "울트라 품질";
             case "quality": return "품질";
             case "balanced": return "균형";
             case "performance": return "성능";
             case "ultra performance": return "울트라 성능";
             case "dlss": return "DLSS (엔비디아)";
+            case "dlss-rr": return "DLSS 레이 리컨스트럭션";
+            case "mvfg": return "MVFG (모든 그래픽카드)";
             case "fsr": return "FSR (AMD)";
-            case "mvfg": return "MVFG (자체 생성)";
-            case "dittosr": return "DittoSR";
-            case "ko": return "한국어 (ko)";
             case "boost": return "켬 + 부스트";
             case "full": return "원본";
             case "1 level down": return "1단계 낮춤";
