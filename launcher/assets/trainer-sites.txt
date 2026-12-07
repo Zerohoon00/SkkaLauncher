@@ -1,0 +1,230 @@
+# MixFox's trainer engine data: the game's offsets, bytes and layouts, kept on this PC only.
+# Made by `darner get-cheat-data` from GHST Trainer v0.4.5 (github.com/yrndeen/ghst-trainer, GPL-3.0-or-later).
+
+# the build GHST's offsets are for: sites short of 12 fixed bytes are trusted at their offset only in it
+build.timestamp = 0x6af783d4
+build.size = 0xb06d000
+
+# places: a pattern found once, and what it gives
+place.cheat_table = 8B 01 48 8D 48 F0 48 83 F9 03 73 0C 48 8D 0D ?? ?? ?? ?? 80 34 08 01 C3 48 8D 0D ?? ?? ?? ?? 48 FF 24 C1 | rel 27 31
+place.player_ped = 48 83 EC 38 48 8B 05 ?? ?? ?? ?? 48 89 CA 48 85 C0 74 1B C5 F8 28 40 70 | rel 7 11
+
+# the vehicle cheats' handlers: sub rsp; mov rcx, key; call spawn
+spawn.handler = 48 83 EC 28 48 B9 ?? ?? ?? ?? ?? ?? ?? ?? E8 ?? ?? ?? ??
+spawn.call = 0xe
+spawn.cheats = 0x10
+
+# sites: <offset> | <the tested build's bytes> | <pattern> [| global <at> <next>]
+site.LocalPlayerPed = 0x004b0330 | 84 C9 75 08 48 8B 05 FD 6A 6A 0A C3 | 84 C9 75 08 48 8B 05 ?? ?? ?? ?? C3 | global 7 11
+site.PedComponent51 = 0x04da6540 | 89 C8 25 00 00 3E 00 3D 00 00 06 00 75 3A | 89 C8 25 00 00 3E 00 3D 00 00 06 00 75 3A
+site.VehicleFromId = 0x00bc0170 | 81 F9 FF FF 01 00 75 03 31 C0 C3 48 8B 15 46 E7 FF 09 | 81 F9 FF FF 01 00 75 03 31 C0 C3 48 8B 15 ?? ?? ?? ??
+site.InventoryGet = 0x050ab0d0 | 48 83 EC 28 E8 17 00 00 00 48 85 C0 74 09 48 8B | 48 83 EC 28 E8 17 00 00 00 48 85 C0 74 09 48 8B
+site.ItemDefFind = 0x00b1ed80 | 56 57 48 83 EC 28 89 D6 48 89 CF E8 80 FB E1 FF | 56 57 48 83 EC 28 89 D6 48 89 CF E8 ?? ?? ?? ??
+site.ItemDefRegistry = 0x03339ed9 | 48 8B 05 C0 D6 87 07 | 48 8B 05 ?? ?? ?? ?? | global 3 7
+site.InvAddWeapon = 0x02ee4c60 | 41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC D8 | 41 57 41 56 41 55 41 54 56 57 55 53 48 81 EC D8
+site.HeightmapHeight = 0x04e78810 | 56 57 53 48 81 EC 80 00 00 00 C5 78 29 54 24 70 C5 78 29 4C 24 60 C5 78 | 56 57 53 48 81 EC 80 00 00 00 C5 78 29 54 24 70 C5 78 29 4C 24 60 C5 78
+site.VehiclePool = 0x00bc0170 | 81 F9 FF FF 01 00 75 03 31 C0 C3 48 8B 15 46 E7 FF 09 | 81 F9 FF FF 01 00 75 03 31 C0 C3 48 8B 15 ?? ?? ?? ?? | global 14 18
+site.GroundZ = 0x019afe80 | 56 57 48 83 EC 38 C5 F8 28 01 C4 E2 79 18 0D B9 70 61 04 C4 E2 79 18 15 | 56 57 48 83 EC 38 C5 F8 28 01 C4 E2 79 18 0D ?? ?? ?? ?? C4 E2 79 18 15
+site.VehiclePlaceOnGround = 0x01cc8570 | 56 53 48 81 EC 18 01 00 00 C5 FA 10 05 57 E9 2F 04 C5 FB 10 0D 37 16 49 | 56 53 48 81 EC 18 01 00 00 C5 FA 10 05 ?? ?? ?? ?? C5 FB 10 0D ?? ?? ??
+site.EntitySetPosition = 0x052ae150 | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58 40 8A AC 24 C0 00 00 00 | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 58 40 8A AC 24 C0 00 00 00
+site.VehicleSetPosition = 0x01a57430 | 56 57 53 48 81 EC 90 00 00 00 8A 9C 24 D0 00 00 00 44 88 44 24 30 44 88 | 56 57 53 48 81 EC 90 00 00 00 8A 9C 24 D0 00 00 00 44 88 44 24 30 44 88
+site.PedPool = 0x008265c0 | 48 8B 15 51 03 39 0A 89 C8 25 FF FF 01 00 0F AF 42 08 48 03 02 C3 | 48 8B 15 ?? ?? ?? ?? 89 C8 25 FF FF 01 00 0F AF 42 08 48 03 02 C3 | global 3 7
+site.ObjectPool = 0x01d32e49 | 48 8B 05 98 B4 E8 08 | 48 8B 05 ?? ?? ?? ?? | global 3 7
+site.VehicleDelete = 0x009ea7e0 | 56 48 83 EC 20 48 89 CE 8B 89 9C 00 00 00 E8 4D BB 3C 04 48 85 C0 74 12 | 56 48 83 EC 20 48 89 CE 8B 89 9C 00 00 00 E8 ?? ?? ?? ?? 48 85 C0 74 12
+site.PedDelete = 0x0124d700 | 56 48 83 EC 20 48 89 CE 48 85 C9 74 08 48 89 F1 E8 BB 87 25 01 48 85 F6 | 56 48 83 EC 20 48 89 CE 48 85 C9 74 08 48 89 F1 E8 ?? ?? ?? ?? 48 85 F6
+site.PedCanBeDeleted = 0x004c8910 | 48 83 EC 28 C5 F9 6E C2 44 8A 5C 24 50 8A 44 24 60 44 8A 54 24 58 48 8D | 48 83 EC 28 C5 F9 6E C2 44 8A 5C 24 50 8A 44 24 60 44 8A 54 24 58 48 8D
+site.VehicleNonrandomOccupant = 0x002fae00 | 41 56 56 57 55 53 48 83 EC 20 E8 71 89 BB 04 31 FF 48 85 C0 74 45 48 8B | 41 56 56 57 55 53 48 83 EC 20 E8 ?? ?? ?? ?? 31 FF 48 85 C0 74 45 48 8B
+site.EntityScriptOwner = 0x00b82e60 | 48 83 EC 28 E8 37 91 2B 04 8B 15 CD 09 F6 09 48 89 C1 E8 B9 C5 30 04 48 | 48 83 EC 28 E8 ?? ?? ?? ?? 8B 15 ?? ?? ?? ?? 48 89 C1 E8 ?? ?? ?? ?? 48
+site.PedParamsInit = 0x009ac2e0 | 56 57 48 83 EC 38 C5 F8 29 74 24 20 31 FF 48 89 CE 66 89 39 89 79 04 C6 | 56 57 48 83 EC 38 C5 F8 29 74 24 20 31 FF 48 89 CE 66 89 39 89 79 04 C6
+site.CreatePedFromParams = 0x03b6a750 | 56 57 53 48 83 EC 30 80 79 08 22 48 89 CE 75 4A 83 7E 54 00 48 8D 7E 54 | 56 57 53 48 83 EC 30 80 79 08 22 48 89 CE 75 4A 83 7E 54 00 48 8D 7E 54
+site.PedPostCreate = 0x0128ac60 | 56 53 48 83 EC 58 44 89 C3 41 89 D0 8B 15 7E B1 8B 09 31 C0 45 31 C9 48 | 56 53 48 83 EC 58 44 89 C3 41 89 D0 8B 15 ?? ?? ?? ?? 31 C0 45 31 C9 48
+site.StreamingRefRelease = 0x050cb0e0 | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 28 48 89 CF 48 8D 0D 56 42 | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 28 48 89 CF 48 8D 0D ?? ??
+site.ScriptOwnerDefault = 0x0128ac60 | 56 53 48 83 EC 58 44 89 C3 41 89 D0 8B 15 7E B1 8B 09 31 C0 45 31 C9 48 | 56 53 48 83 EC 58 44 89 C3 41 89 D0 8B 15 ?? ?? ?? ?? 31 C0 45 31 C9 48 | global 14 18
+site.ObjectCreateAt = 0x024e6b90 | 41 56 56 57 53 48 81 EC D8 00 00 00 4C 8D 74 24 2C 44 89 C3 48 89 D7 45 | 41 56 56 57 53 48 81 EC D8 00 00 00 4C 8D 74 24 2C 44 89 C3 48 89 D7 45
+site.GetArchetypeFromHash = 0x000bf810 | 56 57 55 53 48 85 C9 74 4B 44 8B 15 B4 64 61 07 | 56 57 55 53 48 85 C9 74 4B 44 8B 15 ?? ?? ?? ??
+site.HasModelLoaded = 0x04f16110 | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 28 89 CD 81 E5 FF FF 3F 00 | 41 57 41 56 41 55 41 54 56 57 55 53 48 83 EC 28 89 CD 81 E5 FF FF 3F 00
+site.ScriptThreads = 0x029d5ebc | 48 8B 0D 95 19 42 07 31 D2 4C 8B 04 | 48 8B 0D ?? ?? ?? ?? 31 D2 4C 8B 04 | global 3 7
+site.ScriptThreadCount = 0x029d5eb0 | 0F B7 05 A9 19 42 07 48 85 C0 74 27 48 8B 0D 95 19 42 07 31 D2 4C 8B 04 | 0F B7 05 ?? ?? ?? ?? 48 85 C0 74 27 48 8B 0D ?? ?? ?? ?? 31 D2 4C 8B 04 | global 3 7
+site.AnimSceneManager = 0x03156012 | 48 8B 0D AF 6A 89 07 | 48 8B 0D ?? ?? ?? ?? | global 3 7
+site.AnimSceneManagerLock = 0x03156001 | 48 8D 15 10 D0 EA 04 | 48 8D 15 ?? ?? ?? ?? | global 3 7
+site.AnimSceneCanSkip = 0x03160340 | 56 57 53 48 83 EC 30 83 79 08 00 74 5E 8B 51 08 48 8D 74 24 28 41 B0 01 | 56 57 53 48 83 EC 30 83 79 08 00 74 5E 8B 51 08 48 8D 74 24 28 41 B0 01
+site.AnimSceneSkip = 0x031602a0 | 56 57 48 83 EC 28 83 79 08 00 0F 84 86 00 00 00 8B 51 08 48 8D 74 24 20 | 56 57 48 83 EC 28 83 79 08 00 0F 84 86 00 00 00 8B 51 08 48 8D 74 24 20
+site.ReadLockEnter = 0x00347fd0 | 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 30 48 89 11 48 89 D7 48 89 CE | 41 57 41 56 41 55 41 54 56 57 53 48 83 EC 30 48 89 11 48 89 D7 48 89 CE
+site.ReadLockLeave = 0x002c59f0 | 41 57 41 56 56 57 55 53 48 83 EC 28 48 8B 79 18 65 48 8B 04 25 58 00 00 | 41 57 41 56 56 57 55 53 48 83 EC 28 48 8B 79 18 65 48 8B 04 25 58 00 00
+
+# an entity
+entity.id = 0x9c
+entity.forward = 0x50
+entity.archetype = 0x20
+entity.model = 0x60
+entity.position = 0x70
+entity.cell = 32.0
+entity.world_slot = 0xa4
+entity.slot_mask = 0xfffe
+entity.slot_none = 0x7ffe
+entity.set_position = 0x178
+entity.population = 0xe8
+entity.population_shift = 0x12
+entity.population_mask = 0xf
+entity.ambient_min = 1
+entity.ambient_max = 5
+entity.drawable = 0x28
+
+# a ped's in-vehicle info
+ped_vehicle.info = 0x1080
+ped_vehicle.flags = 0xb4
+ped_vehicle.in_vehicle = 2
+ped_vehicle.vehicle_id = 0xf8
+
+# an archetype
+archetype.invalid_model_id = 0x3fffff
+archetype.model_type = 0x99
+archetype.model_type_mask = 7
+archetype.type_ped = 6
+archetype.type_vehicle = 5
+
+# an entity pool
+pool.storage = 0
+pool.stride = 8
+pool.capacity = 0xc
+pool.flags = 0x28
+pool.live_mask = 0x30
+
+# the inventory's add request and an item's record
+inventory.query = 0x190
+inventory.request_size = 0x88
+inventory.weapon_hash = 0x64
+inventory.reason = 0x70
+inventory.ammo = 0x74
+inventory.slot_hint = 0x78
+inventory.slot_none = 0xa1212100
+inventory.reason_pickup = 0xbc93f7c8
+inventory.callback_size = 0x70
+inventory.item_type = 0x10
+inventory.weapon_type = 0xe68a4a98
+
+# a ped's creation parameters
+ped_params.size = 0x400
+ped_params.kind = 0
+ped_params.kind_value = 1
+ped_params.source = 4
+ped_params.source_value = 7
+ped_params.entity_type = 8
+ped_params.entity_type_value = 6
+ped_params.flag_60 = 0x60
+ped_params.flag_64 = 0x64
+ped_params.flag_69 = 0x69
+ped_params.release_obj = 0x110
+ped_params.release_obj_slot = 0x10
+ped_params.reference = 0x130
+ped_params.flag_60_value = 0
+ped_params.flag_64_value = 1
+ped_params.flag_69_value = 1
+
+# a script thread and its program
+script_thread.program = 0x270
+script_thread.state = 0x344
+script_thread.live_min = 1
+script_thread.live_max = 3
+script_thread.id = 0x348
+script_thread.program_hash = 0x10
+script_thread.program_code = 0xe8
+script_thread.program_code_len = 0xf8
+script_thread.import_count = 0x144
+script_thread.imports = 0x148
+script_thread.import_stride = 0x18
+
+# the animated-scene manager
+anim_scene.group_count = 8
+anim_scene.groups = 0x10
+anim_scene.group_size = 0x110
+anim_scene.slots = 0x10
+anim_scene.slot_empty_from = 0x80
+anim_scene.entries = 0x10
+anim_scene.entry_size = 0x10
+anim_scene.entry_id = 0
+anim_scene.entry_scene = 8
+anim_scene.ref_id = 8
+anim_scene.definition = 8
+anim_scene.state = 0x43c
+anim_scene.flags = 0x496
+anim_scene.skippable_by_script = 0x20
+anim_scene.was_skipped = 0x40
+anim_scene.def_flags = 0x158
+anim_scene.def_skippable = 4
+anim_scene.def_cutscene = 0x40
+anim_scene.state_starting = 6
+anim_scene.state_playing = 8
+
+# skip mission: the controller's jump, armed for a moment, and the payload after it
+skip_mission.script = 0xb63fe7d7
+skip_mission.jump = 0x1ff47
+skip_mission.payload_at = 0x1ff4a
+skip_mission.original = D7 32 94 19 B7 B2 C9 C5 F1 B1 B3 11 46 B9 D3 C1 20 A6 44 1F CD 45 FC 46 99
+skip_mission.arm = 0xe0
+skip_mission.payload = 19 B7 1A 90 DD 0B F6 C2 D5 0B 5E 67 B1 B3 85 1D A7 7C C1 69 19 65
+
+# skip checkpoint on fail: <script> | <offset> | <at> | <bytes around> | <new>
+skip_checkpoint.1 = 0xb63fe7d7 | 0x18ca3 | 8 | 57 14 47 FE DD 0B E5 D3 20 A6 30 9F AE E0 35 | 20 A6 E0
+skip_checkpoint.2 = 0xbab1b2fb | 0x2cb4 | 8 | AB 9D 4F BC 59 C6 AD 00 57 14 A0 87 39 A0 | DD 0B
+
+# Add money: gated on the build stamp, three function starts and two sections
+money.build = 0x6af783d4
+money.inventory = 0x2ede700
+money.balance = 0xb1ef00
+money.grant = 0x1bdfab0
+money.request_vtable = 0x670ed20
+money.invalid_transaction = 0xab3cd80
+money.cash_item = 0x7c407083
+money.cash_currency = 0x96f2de61
+money.request_type = 0xbc9403c8
+money.request_reason = 0xe9458527
+money.cash_reward = 0x64c35a35
+money.grant_mode = 2
+money.request_size = 0x40
+money.request_vtable_at = 0
+money.request_kind_at = 0x10
+money.request_reason_at = 0x18
+money.request_capacity_at = 0x20
+money.request_count_at = 0x24
+money.request_rewards_at = 0x28
+money.reward_size = 0xc
+money.reward_hash_at = 0
+money.reward_amount_at = 4
+
+# Set cash: every function must begin with the tested build's bytes
+wallet.item_quantity = 0x18
+wallet.item_definition = 0x38
+wallet.definition_hash = 8
+wallet.owner_id = 0xc
+wallet.owner_storage = 0x10
+wallet.element_list = 8
+wallet.element_count = 0x10
+wallet.callback_invoke = 0x50
+wallet.callback_copy = 0x58
+wallet.callback_destroy = 0x60
+wallet.callback_size = 0x70
+wallet_fn.hud_update = 0x00b7ca60 | 48 83 EC 48 48 8D 44 24 40 4C 8D 5C
+wallet_fn.bank = 0x00b7c910 | 48 83 EC 28 48 8B 05 1D A5 FD 09 48
+wallet_fn.stash = 0x00b7c990 | 48 83 EC 28 48 8B 05 9D A4 FD 09 48
+wallet_fn.cash = 0x00b7c9e0 | 48 83 EC 28 48 8B 05 4D A4 FD 09 48
+wallet_fn.total = 0x00b7ca30 | 48 83 EC 28 48 8B 05 FD A3 FD 09 48
+wallet_fn.inventory_ready = 0x00129270 | 48 89 D0 48 85 D2 74 0A 89 CA 48 89
+wallet_fn.currency_definition = 0x03338d40 | 56 48 8B 05 58 E8 87 07 48 85 C0 74
+wallet_fn.for_each = 0x02eb7360 | 41 56 56 57 53 48 81 EC F8 00 00 00
+wallet_fn.item_lookup = 0x02eb6ca0 | 56 57 66 85 D2 74 6D 0F B7 D2 C1 E2
+wallet_fn.callback_copy = 0x008d04c0 | 48 85 C9 74 08 C5 F8 10 02 C5 F8 11
+wallet_fn.callback_destroy = 0x00004380 | C3 CC CC CC CC CC CC CC CC CC CC CC
+wallet.players = 0xfbf1dae41545b75d 0x6b13b6b43f959856
+
+# vehicles: boats spawn only near open water, aircraft not on water unless they float
+vehicles.boats = airgator azure sedna seashark coastguard dinghy marquis dibnah shasa yakuruna calder kayak pontoon seacab seaenchantress squalo speeder700gt lurepredator skivvy bombora inflatableflamingo inflatabletowring
+vehicles.aircraft = buzzard cargobob maverick polmav supervolito valkyrie volatus swift seasparrow shamal lazer duster duster2 dodo mammatus mallard jet jet2 nimbus
+vehicles.floating = dodo seasparrow
+
+# MixFox: the model store (Lucia as Mandy or Vicky; after VI-Patch's Mandy / Vicky replaces Lucia).
+place.model_count = 44 8B 15 ?? ?? ?? ?? 4D 85 D2 74 ?? 49 89 D1 48 89 C8 31 D2 49 F7 F2 4C 8D 15 ?? ?? ?? ?? 48 6B D2 58 | rel 3 7
+place.model_buckets = 44 8B 15 ?? ?? ?? ?? 4D 85 D2 74 ?? 49 89 D1 48 89 C8 31 D2 49 F7 F2 4C 8D 15 ?? ?? ?? ?? 48 6B D2 58 | rel 26 30
+place.model_valid = 81 E1 FF FF 3F 00 81 F9 FF FF 3F 00 74 ?? 48 8B 05 ?? ?? ?? ?? 89 CA 41 89 C9 C1 EA 03 41 83 E1 07 44 0F B6 04 10 48 8B 05 ?? ?? ?? ?? 48 85 C0 0F 94 C2 45 0F A3 C8 73 ?? 84 D2 75 ?? 0F AF 0D ?? ?? ?? ?? | rel 17 21
+place.model_infos = 81 E1 FF FF 3F 00 81 F9 FF FF 3F 00 74 ?? 48 8B 05 ?? ?? ?? ?? 89 CA 41 89 C9 C1 EA 03 41 83 E1 07 44 0F B6 04 10 48 8B 05 ?? ?? ?? ?? 48 85 C0 0F 94 C2 45 0F A3 C8 73 ?? 84 D2 75 ?? 0F AF 0D ?? ?? ?? ?? | rel 41 45
+place.model_stride = 81 E1 FF FF 3F 00 81 F9 FF FF 3F 00 74 ?? 48 8B 05 ?? ?? ?? ?? 89 CA 41 89 C9 C1 EA 03 41 83 E1 07 44 0F B6 04 10 48 8B 05 ?? ?? ?? ?? 48 85 C0 0F 94 C2 45 0F A3 C8 73 ?? 84 D2 75 ?? 0F AF 0D ?? ?? ?? ?? | rel 64 68

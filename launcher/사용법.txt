@@ -1,0 +1,30 @@
+스까런처 (DelusionFix 1.3.4 한글·F4판 + 순정 CNF 호환 실행기)
+================================================================
+
+GTA VI(Xbox Series 파일)를 DelusionFix 1.3.4(한글 F4/F9/F10판) 및 순정 larp로 실행하는 한글 런처입니다.
+게임을 실행할 때 빠진 파일만 보충하며, 기존 larp.exe · SDL3.dll · 설정 · 캐시는 절대 덮어쓰지 않습니다.
+
+주요 특징
+---------
+- DelusionFix / Enhanced 자동 감지:
+  · 게임 내 F4 스까런처 메뉴(치트, 실시간 비네팅 끄기, 키 배치, 게임 종료) 지원
+  · 게임 내 F9 성능 패널 & F10 설정 메뉴 한국어(LARP_LANGUAGE=ko, 맑은 고딕) 지원
+  · 셰이더 워밍업(warm: all/used/off), 커스텀/무제한 프레임(uncapped), 21:9(3440x1440) 지원
+  · controls.ini(LARP_CONTROLS=mnk|pad, 1:1 네이티브 카메라) 및 PS 컨트롤러 어댑티브 트리거/햅틱 지원
+  · larp nv-profile --mb 1024/2048 및 LarpGpuFixer.exe 실행 지원
+  · 사용자가 직접 설정한 튜닝 환경변수(LARP_PIPELINE_WAIT_MS, LARP_LOW_VRAM 등) 유지
+- 순정 CNF(bindings.ini · nvprofile) 폴더도 자동 감지하여 호환 실행
+- 실행 시 덮어쓰기 영구 차단: 'CNF 고치기'에서 [빠진 파일만 복구]와 [초기화]를 분리
+
+게임 안 키
+----------
+F4          스까런처 메뉴: 치트, 비네팅, 키 배치, 게임 종료 (DelusionFix 한글·F4판)
+F9          성능 패널 (프레임, 비디오 메모리)
+F10         설정 메뉴 (업스케일러, 프레임 생성, Reflex 등)
+Alt+Enter   전체화면 / 창모드
+
+주의
+----
+- 기존 구버전 SkkaLauncher.exe를 실행하면 DelusionFix larp.exe가 구버전으로 덮어써지므로
+  반드시 이 업그레이드된 SkkaLauncher.exe를 사용해 주세요.
+- 런처 설정은 %LOCALAPPDATA%\SkkaLauncher\launcher.ini 에 저장됩니다.

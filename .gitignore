@@ -1,0 +1,19 @@
+# Rust / Cargo build outputs
+**/target/
+
+# Compiled binaries & packaged runtimes
+*.exe
+*.dll
+*.pdb
+*.lib
+*.obj
+*.exp
+*.zip
+*.bak
+*.log
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
