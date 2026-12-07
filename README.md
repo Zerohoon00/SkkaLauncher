@@ -1,13 +1,14 @@
-# SkkaLauncher (2026.12.07.05 + DelusionFix v1.6.0 + OptiScaler XeFG)
+# SkkaLauncher (2026.12.08.01 + DelusionFix v1.6.0 + OptiScaler XeFG)
 
-GTA VI(Xbox Series 파일)를 최신 **신버전 스까런처 (`2026.12.07.05`)**, **DelusionFix `v1.6.0`**, **OptiScaler `v0.9.5` (Intel XeFG)** 조합으로 세팅·실행하기 위한 소스 및 설정 프리셋 저장소입니다.
+GTA VI(Xbox Series 파일)를 최신 **신버전 스까런처 (`2026.12.08.01`)**, **DelusionFix `v1.6.0`**, **OptiScaler `v0.9.5` (Intel XeFG)** 조합으로 세팅·실행하기 위한 소스 및 설정 프리셋 저장소입니다.
 
-## 주요 업데이트 요약 (2026-12-07)
+## 주요 업데이트 요약 (2026-12-08)
 
-### 1. 신버전 스까런처 (`2026.12.07.05` — CNF 기반 빌드 통합 실행기)
+### 1. 신버전 스까런처 (`2026.12.08.01` — CNF 기반 빌드 통합 실행기)
 - **통합 실행기 구조로 전환**: `larp.exe`를 내장·덮어쓰지 않고, 원하는 빌드 폴더/ZIP(DelusionFix, dilih, 순정 CNF 등)을 드래그앤드롭 또는 폴더 선택으로 자유롭게 교체 실행
 - **F4 치트 개편**: `larp.exe` 패치 없이 어떤 빌드에서도 동작하는 **Menyoo DX12 3.1.0 한글화판** (`bin\dxgi.dll`) 탑재
 - **자동 날씨 추가**: 고정된 게임 날씨를 15종 기본 날씨(+희귀 날씨)로 자연스럽게 순환 (스토리 미션 날씨 존중)
+- **셰이더 힙 스킵 버그 & 엑스박스 패드 버그 수정 (`12.08.01`)**: `larp.exe nv-profile` 실시간 조회·자동 적용(`1GB/2GB`), 스까 입력 DLL UTF-16 감지 수정, `경로` 탭 프리징 수정, `21:9 와이드 (3440x1440)` 공식 UI, 최근 빌드 4개 원클릭 전환, 안 쓰는 빌드 정리 추가
 - **그래픽·편의 옵션 확장**: DLSS 레이 리컨스트럭션(`dlss-rr`) + 프리셋(D/E/F), MVFG(2x~4x), 화면 모드(창/테두리 없는 전체화면), 셰이더 캐시 초기화, 필수 런타임·업스케일러(D3D12 Agility SDK 1.620.2, SDL3, DLSS/DLSS-RR, Streamline, FSR) 자동 다운로드
 
 ### 2. DelusionFix `v1.3.4` → `v1.6.0` 대격변
@@ -28,7 +29,7 @@ GTA VI(Xbox Series 파일)를 최신 **신버전 스까런처 (`2026.12.07.05`)*
 
 ```text
 SkkaLauncher/
-├── launcher/              # 신버전 스까런처 C# WinForms 소스 (2026.12.07.05)
+├── launcher/              # 신버전 스까런처 C# WinForms 소스 (2026.12.08.01)
 ├── menyoo-source/         # F4 치트 Menyoo DX12 3.1.0 한글화 Rust 소스
 ├── presets/               # DelusionFix 1.6.0 + OptiScaler XeFG 권장 설정 프리셋
 │   ├── OptiScaler.ini     # RTX 30 시리즈 DLSS + XeFG(2x) + HUDFix 프리셋

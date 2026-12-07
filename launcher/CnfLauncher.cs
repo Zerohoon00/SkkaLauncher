@@ -131,15 +131,47 @@ static class Cnf {
     }
 
     /// 고른 빌드의 이름: BUILD.txt 첫 줄, 없으면 폴더 이름.
-    public static string BuildName {
+    public static string BuildName { get { return Ok ? NameOf(Folder) : ""; } }
+
+    /// 빌드 폴더의 이름: BUILD.txt 첫 줄, 없으면 폴더 이름.
+    public static string NameOf(string folder) {
+        try {
+            string b = Path.Combine(folder, "BUILD.txt");
+            if (File.Exists(b)) { string[] l = File.ReadAllLines(b); if (l.Length > 0 && l[0].Trim().Length > 0) { string n = l[0].Trim(); return n.Length > 48 ? n.Substring(0, 48) : n; } }
+        } catch { }
+        return Path.GetFileName(folder.TrimEnd('\\'));
+    }
+
+    /// 버튼에 쓸 짧은 이름 (예: "DelusionFix 1.5.2", "Larp 1.2.3").
+    public static string ShortNameOf(string folder) {
+        string n = NameOf(folder);
+        int paren = n.IndexOf('(');
+        if (paren > 0) n = n.Substring(0, paren);
+        n = n.Trim();
+        if (n.StartsWith("LARP ", StringComparison.OrdinalIgnoreCase)) n = "Larp " + n.Substring(5).Trim();
+        n = System.Text.RegularExpressions.Regex.Replace(n, @"\bv(?=\d)", "");
+        return n.Length > 22 ? n.Substring(0, 22) : n;
+    }
+
+    /// 최근에 쓴 빌드 폴더 (최대 4개, 지금 것 먼저). 지워진 폴더는 뺌.
+    public static List<string> Recent {
         get {
-            if (!Ok) return "";
-            try {
-                string b = Path.Combine(Folder, "BUILD.txt");
-                if (File.Exists(b)) { string[] l = File.ReadAllLines(b); if (l.Length > 0 && l[0].Trim().Length > 0) { string n = l[0].Trim(); return n.Length > 48 ? n.Substring(0, 48) : n; } }
-            } catch { }
-            return Path.GetFileName(Folder.TrimEnd('\\'));
+            var list = new List<string>();
+            if (Ok) list.Add(Folder);
+            foreach (string f in Conf.Get("builds", "").Split('|')) {
+                if (f.Length == 0 || !File.Exists(Path.Combine(Path.Combine(f, "bin"), "larp.exe"))) continue;
+                bool dup = false;
+                foreach (string x in list) if (x.Equals(f, StringComparison.OrdinalIgnoreCase)) dup = true;
+                if (!dup && list.Count < 4) list.Add(f);
+            }
+            return list;
         }
+    }
+    static void Remember(string at) {
+        var list = new List<string> { at };
+        foreach (string f in Conf.Get("builds", "").Split('|'))
+            if (f.Length > 0 && !f.Equals(at, StringComparison.OrdinalIgnoreCase) && list.Count < 4) list.Add(f);
+        Conf.Set("builds", string.Join("|", list.ToArray()));
     }
 
     /// 다른 빌드 폴더로 바꿉니다: 세이브·설정은 지금 쓰던 곳을 그대로 쓰고(따로 정하지 않았으면 지금 빌드의 data),
@@ -149,6 +181,8 @@ static class Cnf {
         if (before != null && !before.Equals(at, StringComparison.OrdinalIgnoreCase) && !DataCustom && Directory.Exists(Path.Combine(before, "data")))
             Conf.Set("data", Path.Combine(before, "data"));
         string game = GameFolder;
+        if (before != null) Remember(before);
+        Remember(at);
         Conf.Set("cnf", at);
         if (game.Length > 0 && !File.Exists(Path.Combine(at, "game-dir.txt"))) { try { GameFolder = game; } catch { } }
     }
@@ -454,6 +488,7 @@ static class ShaderCache {
         if (Directory.Exists(pl)) dirs.AddRange(Directory.GetDirectories(pl, "blobs-*"));
         return dirs;
     }
+    public static bool HasAny(string folder) { return Dirs(folder).Count > 0; }
     public static long SizeMb(string folder) {
         long n = 0;
         try { foreach (string d in Dirs(folder)) foreach (string f in Directory.GetFiles(d, "*", SearchOption.AllDirectories)) n += new FileInfo(f).Length; } catch { }
@@ -465,6 +500,38 @@ static class ShaderCache {
         foreach (string d in Dirs(folder)) { try { Directory.Delete(d, true); } catch (Exception e) { err = e.Message; } }
         return err;
     }
+}
+
+/// 엔비디아 셰이더 힙 (드라이버 설정 0x001ABC0F): 빌드의 larp.exe가 가진 `nv-profile`로 읽고 넣음
+/// (configure.cmd 4단계와 같음: larp.exe가 실제로 들어 있는 드라이버 프로필에 넣음).
+static class ShaderHeap {
+    /// 지금 드라이버 값: MB (0 = 설정 없음, 드라이버 기본 512MB), -1 = 모름 (엔비디아가 아니거나 이 빌드에 확인 기능이 없음).
+    public static int ReadMb(string larp) {
+        try {
+            if (!File.Exists(larp)) return -1;
+            var i = new ProcessStartInfo(larp, "nv-profile") { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true, WorkingDirectory = Path.GetDirectoryName(larp) };
+            using (var p = Process.Start(i)) {
+                var err = p.StandardError.ReadToEndAsync();
+                string o = p.StandardOutput.ReadToEnd();
+                if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return -1; }
+                o += err.Result;
+                var m = System.Text.RegularExpressions.Regex.Match(o, @"shader heap (\d+) MiB");
+                if (m.Success) return int.Parse(m.Groups[1].Value);
+                if (o.Contains("shader heap not set")) return 0;
+                return -1;
+            }
+        } catch { return -1; }
+    }
+
+    /// `larp nv-profile --mb N`을 관리자 권한으로 (권한 확인 창). 0 성공, -2 취소, 그 밖은 실패 코드.
+    public static int Apply(string larp, int mb) {
+        try {
+            var i = new ProcessStartInfo(larp, "nv-profile --mb " + mb) { UseShellExecute = true, Verb = "runas", WindowStyle = ProcessWindowStyle.Hidden, WorkingDirectory = Path.GetDirectoryName(larp) };
+            using (var p = Process.Start(i)) { p.WaitForExit(60000); return p.HasExited ? p.ExitCode : -1; }
+        } catch (System.ComponentModel.Win32Exception) { return -2; }
+    }
+
+    public static int ChosenMb { get { return Conf.Get("heap-mb", "1024") == "2048" ? 2048 : 1024; } }
 }
 
 static class Bundled {
@@ -574,11 +641,25 @@ static class Bundled {
             }
             try { Input.PrepareOld(); } catch { }
         } else {
+            // 스까 상황별 키를 안 쓰면 스까런처 입력 DLL을 끔 (남아 있으면 엑스박스 패드 자리를 차지해 패드가 안 먹음).
+            // DLL 안의 "skka-input.ini"는 UTF-16 글자라서 ASCII로만 찾으면 못 알아봄 (그래서 예전엔 안 꺼졌음).
             try {
-                if (File.Exists(xin) && Encoding.ASCII.GetString(File.ReadAllBytes(xin)).Contains("skka-input.ini")) {
-                    if (File.Exists(xin + ".off")) File.Delete(xin + ".off");
-                    File.Move(xin, xin + ".off");
+                if (File.Exists(xin)) {
+                    byte[] bytes = File.ReadAllBytes(xin);
+                    bool ours = Encoding.Unicode.GetString(bytes).Contains("skka-input.ini")
+                        || (bytes.Length > 1 && Encoding.Unicode.GetString(bytes, 1, bytes.Length - 1).Contains("skka-input.ini"))
+                        || Encoding.ASCII.GetString(bytes).Contains("skka-input.ini")
+                        || Encoding.ASCII.GetString(bytes).Contains("MenyooDX12MenuOpen");
+                    if (ours) {
+                        if (File.Exists(xin + ".off")) File.Delete(xin + ".off");
+                        File.Move(xin, xin + ".off");
+                    }
                 }
+            } catch { }
+            // 혹시 남더라도 키보드 가상 패드는 끄게 (DLL이 읽는 설정).
+            try {
+                string ini = Path.Combine(bin, "skka-input.ini");
+                if (File.Exists(ini)) { string t = File.ReadAllText(ini); if (t.Contains("mouse=1")) File.WriteAllText(ini, t.Replace("mouse=1", "mouse=0")); }
             } catch { }
         }
         // F4 치트 = menyoo (bin\\dxgi.dll + bin\\menyooStuff). 끄면 dxgi.dll을 .off로.
@@ -824,6 +905,9 @@ static class ScreenSize {
         new Item { Id = "1920x1080", Label = "1920x1080", Aspect = "16:9", Resolution = "1920x1080" },
         new Item { Id = "1664x936", Label = "1664x936", Aspect = "16:9", Resolution = "1664x936" },
         new Item { Id = "1280x720", Label = "1280x720", Aspect = "16:9", Resolution = "1280x720" },
+        new Item { Header = true, Label = "── 21:9 와이드 ──" },
+        // 빌드의 진짜 와이드 출력 (LARP_RESOLUTION=3440x1440; DelusionFix·Larp 원본 1.2.3). F10 해상도는 기본값으로 둠.
+        new Item { Id = "3440x1440", Label = "3440x1440 (21:9 와이드)", Aspect = "21:9", Resolution = "default" },
     };
 
     public static Item Find(string id) { foreach (var i in All) if (!i.Header && i.Id == id) return i; return null; }
@@ -836,6 +920,7 @@ static class ScreenSize {
         Size m = Monitor;
         if (m.Width <= 0 || m.Height <= 0) return Find("default");
         double r = (double)m.Width / m.Height;
+        if (r > 2.2) return Find("3440x1440");   // 21:9 모니터
         foreach (string id in new[] { "3840x2160", "2560x1440", "1920x1080", "1664x936", "1280x720" }) {
             var i = Find(id);
             if (int.Parse(id.Split('x')[1]) <= m.Height) return i;
@@ -850,6 +935,7 @@ static class ScreenSize {
 
     /// 지금 고른 항목: 넓은 화면이면 그 비율, 아니면 settings.ini의 해상도.
     public static Item Current() {
+        if (Conf.Get("aspect", "16:9") == "21:9") return Find("3440x1440");
         string res = "default";
         try { var o = ResolutionOption(new SettingsFile(Cnf.SettingsIni)); if (o != null) res = o.Value; } catch { }
         return Find(res) ?? Find("default");
@@ -1293,6 +1379,40 @@ sealed class MainForm : Form {
             Sub("빌드");
             Note("✔ " + Cnf.BuildName + "\n" + Cnf.Folder + "\n이 빌드의 larp로 게임을 켭니다. 게임 안 F10 메뉴, 키보드·마우스, 넓은 화면 같은 기능은 빌드마다 다릅니다.", Theme.Mint);
             Row(new[] { Btn("다른 빌드 폴더 고르기", 200, Theme.Cyan, delegate { PickBuild(); }), Btn("빌드 zip 풀기", 160, Theme.Border, delegate { PickBuildZip(); }) });
+            // 최근에 쓴 빌드 (Larp·DelusionFix 등을 같이 설치한 분이 바로 바꾸기).
+            var recent = Cnf.Recent;
+            if (recent.Count >= 2) {
+                Sub("빌드 바로 바꾸기");
+                var buttons = new List<Button>();
+                var tips = new ToolTip();
+                foreach (string f in recent) {
+                    string at = f;
+                    bool isCur = at.Equals(Cnf.Folder, StringComparison.OrdinalIgnoreCase);
+                    string label = Cnf.ShortNameOf(at);
+                    // 같은 이름의 빌드가 둘 이상이면 폴더 이름을 붙여서 구분.
+                    int same = 0;
+                    foreach (string g in recent) if (Cnf.ShortNameOf(g) == label) same++;
+                    if (same > 1) {
+                        string leaf = Path.GetFileName(at.TrimEnd('\\'));
+                        if (leaf.Equals("Larp", StringComparison.OrdinalIgnoreCase) || leaf.Equals("bin", StringComparison.OrdinalIgnoreCase))
+                            leaf = Path.GetFileName(Path.GetDirectoryName(at.TrimEnd('\\')) ?? leaf);
+                        if (leaf.Length > 26) leaf = leaf.Substring(0, 26) + "…";
+                        label += " (" + leaf + ")";
+                    }
+                    var btn = Btn((isCur ? "✔ " : "") + label, 360, isCur ? Theme.Pink : Theme.Border, delegate {
+                        if (at.Equals(Cnf.Folder, StringComparison.OrdinalIgnoreCase)) return;
+                        Cnf.UseBuild(at);
+                        RefreshFoot();
+                        ShowPage("start");
+                        if (Cnf.Running) MessageBox.Show(this, "빌드를 바꿨습니다. 지금 켜진 게임에는 적용되지 않고 다음 실행부터 적용됩니다.", "스까런처");
+                    });
+                    tips.SetToolTip(btn, Cnf.NameOf(at) + "\n" + at);
+                    buttons.Add(btn);
+                }
+                // 한 줄에 2개씩.
+                for (int k = 0; k < buttons.Count; k += 2) Row(buttons.GetRange(k, Math.Min(2, buttons.Count - k)).ToArray());
+                Note("최근에 쓴 빌드입니다 (최대 4개). 누르면 그 빌드로 바뀌고, 세이브와 게임 폴더는 그대로 이어서 씁니다. 셰이더 캐시는 빌드마다 따로라서 처음 켜는 빌드는 셰이더를 다시 만듭니다.", Theme.Muted);
+            }
         }
 
         if (Edition.Original) {
@@ -1332,7 +1452,7 @@ sealed class MainForm : Form {
         Size mon = ScreenSize.Monitor;
         Note("내 모니터: " + mon.Width + "x" + mon.Height + " · ★가 모니터에 맞는 크기입니다. 다음 실행부터 적용됩니다.\n"
             + (cur.Aspect != "16:9"
-                ? "넓은 화면은 빌드가 지원해야 합니다."
+                ? "21:9 와이드(3440x1440)는 DelusionFix·Larp 원본 1.2.3처럼 지원하는 빌드에서만 됩니다. 3440x1440이 아닌 21:9 모니터는 늘이거나 줄여서 보여 줍니다. 32:9·16:10은 지원하지 않습니다."
                 : "16:9 해상도는 게임 안 F10 메뉴의 '해상도'와 같은 값이라, 어느 쪽에서 바꿔도 서로 맞습니다."), Theme.Muted);
 
         Sub("화면 모드");
@@ -1404,6 +1524,20 @@ sealed class MainForm : Form {
         intro.CheckedChanged += delegate { Conf.Set("intro", intro.Checked ? "1" : "0"); };
         body.Controls.Add(intro); y += P(36);
 
+    }
+
+    /// 게임 시작 때: 엔비디아 셰이더 힙이 512MB(기본)면 튕길 수 있다고 알리고, 올릴지 물음 (빌드 종류 상관없이).
+    void HeapCheck() {
+        int mb = ShaderHeap.ReadMb(Cnf.Larp);
+        if (mb < 0 || mb >= 1024) return;   // 모름(엔비디아 아님 등) 또는 이미 넉넉함
+        int want = ShaderHeap.ChosenMb;
+        string now = mb == 0 ? "512MB(드라이버 기본값)" : mb + "MB";
+        if (MessageBox.Show(this, "엔비디아 셰이더 힙이 지금 " + now + "입니다.\n이대로면 게임이 튕길 수 있습니다 (GPU 장치 손실, 0x887A0005).\n\n"
+                + "셰이더 힙을 " + (want / 1024) + "GB로 올릴까요?\n(Windows 권한 확인 창이 뜨면 '예'를 눌러 주세요. 1GB/2GB는 '경로' 탭에서 고를 수 있습니다.)",
+                "스까런처", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+        int code = ShaderHeap.Apply(Cnf.Larp, want);
+        if (code == -2) return;
+        if (ShaderHeap.ReadMb(Cnf.Larp) < 1024) MessageBox.Show(this, "셰이더 힙을 넣지 못했습니다 (코드 " + code + "). 그대로 게임을 켭니다.", "스까런처");
     }
 
     // larp-dilih 1.1: 엔비디아 카드는 처음 '게임 시작' 때 한 번 larp의 드라이버 프로필(더 큰 셰이더 힙)을 넣습니다.
@@ -1493,6 +1627,8 @@ sealed class MainForm : Form {
         psi.EnvironmentVariables["LARP_DATA_DIR"] = Cnf.Data;
         psi.EnvironmentVariables["LARP_FRAME_RATE"] = Conf.Get("frame", "60");
         psi.EnvironmentVariables["LARP_HOME"] = folder;
+        // 21:9 와이드: 빌드의 진짜 와이드 출력 (3440x1440만 지원; 세이브·캐시 위치는 그대로).
+        if (Conf.Get("aspect", "16:9") == "21:9") psi.EnvironmentVariables["LARP_RESOLUTION"] = "3440x1440";
         // 빌드의 실행 스크립트(series-x.cmd)가 넘기는 것과 같이: DLSS·FSR 폴더, 빌드 폴더의 키보드·마우스 키 파일.
         if (Directory.Exists(Path.Combine(bin, "dlss"))) psi.EnvironmentVariables["LARP_DLSS_PATH"] = Path.Combine(bin, "dlss");
         if (Directory.Exists(Path.Combine(bin, "fsr"))) psi.EnvironmentVariables["LARP_FSR_PATH"] = Path.Combine(bin, "fsr");
@@ -1517,10 +1653,9 @@ sealed class MainForm : Form {
         string owned = BuildOptions.OwnedIds(folder);
         if (owned.Length > 0) psi.EnvironmentVariables["LARP_OWNED"] = owned;
         if (Conf.Get("rr-preset", "default") != "default") psi.EnvironmentVariables["LARP_DLSS_RR_PRESET"] = Conf.Get("rr-preset", "default");
-        psi.EnvironmentVariables["LARP_DS_TRIGGERS"] = Conf.Get("triggers", "1");
-        psi.EnvironmentVariables["LARP_PROMPTS"] = Conf.Get("prompts", "auto");
+        // 어댑티브 트리거·버튼 모양은 빌드의 F10 메뉴 설정을 그대로 따름 (런처가 덮어쓰지 않음).
         try { Bundled.Install(folder); } catch (Exception e) { MessageBox.Show(this, "스까런처 파일을 넣지 못했습니다: " + e.Message, "스까런처"); return; }
-        if (SupportsNvprofile()) HeapOnce();
+        HeapCheck();
         Directory.CreateDirectory(Path.Combine(folder, "cache"));
         Directory.CreateDirectory(Cnf.Data);
         try { Process.Start(psi); } catch (Exception e) { MessageBox.Show(this, "실행하지 못했습니다: " + e.Message, "스까런처"); return; }
@@ -1682,67 +1817,9 @@ sealed class MainForm : Form {
         }
 
         Sub("PS 컨트롤러 (듀얼센스 · 듀얼쇼크4)");
-        Note("패드는 고른 빌드가 직접 읽습니다. dilih·DelusionFix는 듀얼센스·듀얼쇼크4를 바로 인식합니다 (USB·블루투스, 이때 Steam 입력·DS4Windows는 끄세요). CNF 원본은 PS 패드를 직접 못 읽어서 Steam 입력이나 DS4Windows가 필요합니다." + "\n" + "아래 두 가지는 지원하는 빌드(dilih·DelusionFix)에만 적용됩니다.", Theme.Muted);
-        Sub("듀얼센스 어댑티브 트리거");
-        Choice(new[] { new[] { "1", "켜기", "120" }, new[] { "0", "끄기", "120" } }, Conf.Get("triggers", "1"), v => { Conf.Set("triggers", v); ShowPage("pad"); });
-        Note("게임의 트리거 저항·진동 효과를 듀얼센스 L2/R2로 보냅니다 (총 쏠 때 걸리는 느낌 등).", Theme.Muted);
-        Sub("게임 속 버튼 표시");
-        Choice(new[] { new[] { "auto", "자동", "120" }, new[] { "playstation", "PS (○×□△)", "160" }, new[] { "xbox", "Xbox (ABXY)", "160" } }, Conf.Get("prompts", "auto"), v => { Conf.Set("prompts", v); ShowPage("pad"); });
-        Note("자동: 시작할 때 PS 컨트롤러가 연결돼 있으면 게임 속 버튼 아이콘을 PS 모양으로 바꿉니다.", Theme.Muted);
+        Note("패드는 고른 빌드가 직접 읽습니다. Larp 원본·dilih·DelusionFix는 듀얼센스·듀얼쇼크4를 바로 인식합니다 (USB·블루투스, 이때 Steam 입력·DS4Windows는 끄세요)." + "\n"
+            + "듀얼센스 어댑티브 트리거, 게임 속 버튼 모양(PS·Xbox·키보드)은 게임 안 F10 메뉴의 패드 항목에서 바꿉니다.", Theme.Muted);
 
-        Sub("엔비디아 드라이버 설정 (cnf 권장)");
-        bool done = Nvidia.Applied;
-        Note(done ? "✔ 적용했습니다 (" + Conf.Get("nvidia-at", "") + ")." : "아직 적용하지 않았습니다.", done ? Theme.Mint : Theme.Label);
-        Note("드라이버에 'cnf' 프로필을 만들고 larp.exe·게임 exe에만 '셰이더 힙 크기'를 기본 512MB에서 1GB(0x40000000)로 늘립니다 (설정 번호 0x001ABC0F). "
-            + "셰이더가 아주 많은 이 게임에서 셰이더 공간이 모자라 생기는 끊김·오류를 줄이려는 설정입니다. 다른 게임과 스까폭스에는 영향이 없습니다.\n"
-            + "누르면 NVIDIA Profile Inspector(GitHub 공식 v3.0.2.3)를 받아서 자동으로 넣습니다. Windows 권한 확인 창이 뜨면 '예'를 눌러 주세요.", Theme.Muted);
-        var status = new Label { AutoSize = true, ForeColor = Theme.Cyan, Location = new Point(P(24), y + P(50)) };
-        var apply = Btn(done ? "다시 적용" : "자동 적용", 160, Theme.Pink, null);
-        apply.Click += delegate {
-            if (!Nvidia.HasCard && MessageBox.Show(this, "엔비디아 드라이버를 찾지 못했습니다. 그래도 진행할까요?", "스까런처", MessageBoxButtons.YesNo) != DialogResult.Yes) return;
-            apply.Enabled = false;
-            Action<string> say = t => BeginInvoke((Action)delegate { status.ForeColor = Theme.Cyan; status.Text = t; });
-            var work = new System.Threading.Thread(delegate() {
-                try {
-                    Nvidia.Download(say);
-                    string nip = Nvidia.WriteProfile();
-                    say("드라이버에 넣는 중... (권한 확인 창에서 '예')");
-                    int code = Nvidia.Import(nip);
-                    if (code == 0) {
-                        Conf.Set("nvidia", "1"); Conf.Set("nvidia-at", DateTime.Now.ToString("yyyy-MM-dd HH:mm"));
-                        BeginInvoke((Action)delegate { ShowPage("pad"); MessageBox.Show(this, "적용했습니다. 다음 게임 실행부터 쓰입니다.\n(처음 한 번은 파이프라인을 다시 만들 수 있습니다)", "스까런처"); });
-                    } else BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "적용하지 못했습니다 (코드 " + code + "). '수동으로 열기'로 직접 해 주세요."; });
-                } catch (System.ComponentModel.Win32Exception) {
-                    BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Amber; status.Text = "권한 확인 창에서 취소했습니다."; });
-                } catch (Exception e) {
-                    BeginInvoke((Action)delegate { apply.Enabled = true; status.ForeColor = Theme.Coral; status.Text = "실패: " + e.Message; });
-                }
-            });
-            work.IsBackground = true; work.Start();
-        };
-        Row(new[] {
-            apply,
-            Btn("원래대로", 140, Theme.Border, delegate {
-                if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 해 주세요.", "스까런처"); return; }
-                if (MessageBox.Show(this, "엔비디아 드라이버의 셰이더 힙 설정(0x001ABC0F)을 지워서 드라이버 기본값으로 되돌릴까요?" + "\n" + "\n"
-                        + "스까런처의 '자동 적용'과 처음 게임 시작 때 넣은 설정이 모두 지워집니다. 다른 드라이버 설정은 그대로입니다." + "\n"
-                        + "Windows 권한 확인 창이 뜨면 '예'를 눌러 주세요.", "스까런처", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-                int code;
-                try { code = Nvidia.Revert(); } catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, "권한 확인 창에서 취소했습니다.", "스까런처"); return; }
-                if (code == 0) {
-                    Conf.Set("nvidia", ""); Conf.Set("heap-checked", "");
-                    ShowPage("pad");
-                    MessageBox.Show(this, "원래대로 되돌렸습니다. 다음 게임 실행부터 적용됩니다.", "스까런처");
-                } else MessageBox.Show(this, "되돌리지 못했습니다 (코드 " + code + "). 엔비디아 그래픽카드와 드라이버가 있는지 확인해 주세요.", "스까런처");
-            }),
-            Btn("수동으로 열기", 160, Theme.Border, delegate {
-                try { Nvidia.Download(t => { }); Process.Start(new ProcessStartInfo(Nvidia.Exe) { UseShellExecute = true, Verb = "runas" }); }
-                catch (Exception e) { MessageBox.Show(this, "열지 못했습니다: " + e.Message, "스까런처"); }
-            }),
-        });
-        body.Controls.Add(status);
-        y += P(30);
-        Note("같이 하면 좋은 것: 엔비디아 제어판 → 3D 설정 관리 → '셰이더 캐시 크기'를 '무제한'으로 (매번 파이프라인 만드는 시간이 줄어듭니다).", Theme.Label);
     }
 
     /// 키 배치 파일 열기: 없으면 만들고, .ini에 연결된 편집기로 → 안 되면 메모장(전체 경로) → 안 되면 폴더.
@@ -1790,12 +1867,62 @@ sealed class MainForm : Form {
         }
 
         if (Cnf.Ok) {
+            Sub("엔비디아 셰이더 힙 (튕김 방지)");
+            var heapState = new Label { AutoSize = true, ForeColor = Theme.Label, Location = new Point(P(24), y), Text = "지금 드라이버 상태를 확인하는 중..." };
+            body.Controls.Add(heapState); y += P(30);
+            // 버튼을 누르면 그 값으로 바로 넣음 (권한 확인 창). 주황색은 지금 드라이버에 실제로 들어 있는 값.
+            Action<int> setHeap = want => {
+                if (want == 0) {
+                    if (MessageBox.Show(this, "엔비디아 드라이버의 셰이더 힙 설정을 지워서 드라이버 기본값(512MB)으로 되돌릴까요?\n\n512MB면 게임이 튕길 수 있습니다. 다른 드라이버 설정은 그대로입니다. Windows 권한 확인 창이 뜨면 '예'를 눌러 주세요.", "스까런처", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    int rc;
+                    try { rc = Nvidia.Revert(); } catch (System.ComponentModel.Win32Exception) { MessageBox.Show(this, "권한 확인 창에서 취소했습니다.", "스까런처"); return; }
+                    Conf.Set("nvidia", ""); Conf.Set("heap-checked", "");
+                    ShowPage("paths");
+                    MessageBox.Show(this, rc == 0 ? "512MB(드라이버 기본값)로 되돌렸습니다. 다음 게임 실행부터 적용됩니다." : "되돌리지 못했습니다 (코드 " + rc + ").", "스까런처");
+                    return;
+                }
+                Conf.Set("heap-mb", want.ToString());
+                int code = ShaderHeap.Apply(Cnf.Larp, want);
+                if (code == -2) { MessageBox.Show(this, "권한 확인 창에서 취소했습니다.", "스까런처"); return; }
+                int now = ShaderHeap.ReadMb(Cnf.Larp);
+                ShowPage("paths");
+                MessageBox.Show(this, now >= 1024 ? "셰이더 힙을 " + now.ToString("N0") + "MB로 넣었습니다. 다음 게임 실행부터 적용됩니다." : "넣지 못했습니다 (코드 " + code + "). 엔비디아 그래픽카드인지, 빌드가 이 기능을 지원하는지 확인해 주세요.", "스까런처");
+            };
+            var b1 = Btn("1GB", 140, Theme.Border, delegate { setHeap(1024); });
+            var b2 = Btn("2GB", 140, Theme.Border, delegate { setHeap(2048); });
+            var b0 = Btn("원래대로 (512MB)", 180, Theme.Border, delegate { setHeap(0); });
+            Row(new[] { b1, b2, b0 });
+            Action<Button, bool> mark = (b, on) => { b.BackColor = on ? Theme.Pink : Theme.Border; b.ForeColor = on ? Theme.Bg : Theme.Text; };
+            string larpNow = Cnf.Larp;
+            var read = new System.Threading.Thread(delegate() {
+                int mb = ShaderHeap.ReadMb(larpNow);
+                try {
+                    BeginInvoke((Action)delegate {
+                        if (heapState.IsDisposed) return;
+                        if (mb >= 1024) { heapState.Text = "✔ 지금 " + mb.ToString("N0") + "MB로 들어가 있습니다."; heapState.ForeColor = Theme.Mint; }
+                        else if (mb > 0) { heapState.Text = "⚠ 지금 " + mb + "MB입니다. 1GB 이상으로 올리세요."; heapState.ForeColor = Theme.Amber; }
+                        else if (mb == 0) { heapState.Text = "✖ 지금 512MB(드라이버 기본값)입니다. 게임이 튕길 수 있습니다 (0x887A0005). 1GB나 2GB를 누르세요."; heapState.ForeColor = Theme.Coral; }
+                        else { heapState.Text = "확인할 수 없습니다 (엔비디아 그래픽카드가 아니거나, 이 빌드의 larp.exe에 확인 기능이 없음)."; heapState.ForeColor = Theme.Muted; }
+                        mark(b1, mb == 1024); mark(b2, mb == 2048); mark(b0, mb == 0);
+                    });
+                } catch { }
+            });
+            read.IsBackground = true; read.Start();
+            Note("엔비디아 드라이버가 이 게임(larp.exe)의 셰이더에 쓰는 그래픽카드 메모리 한도입니다. 기본 512MB면 'GPU 장치 손실(0x887A0005)'로 튕길 수 있어서, 빌드의 configure.cmd도 이 값을 올립니다. "
+                + "버튼을 누르면 바로 넣습니다 (Windows 권한 확인 창). 주황색이 지금 들어 있는 값입니다. 늘린 만큼 그래픽카드 메모리(VRAM)를 쓸 수 있게 되니, 그래픽카드 메모리가 8GB 이하면 1GB를 권합니다. larp.exe에만 적용되고 다른 게임에는 영향이 없습니다. 다음 실행부터 적용됩니다.", Theme.Muted);
+        }
+
+        if (Cnf.Ok) {
             Sub("셰이더 캐시");
-            long cacheMb = ShaderCache.SizeMb(Cnf.Folder);
-            Note("이 빌드 폴더의 셰이더 캐시: " + (cacheMb > 0 ? cacheMb.ToString("N0") + " MB" : "없음") + " (cache\\shaders, cache\\pipelines\\blobs-*)", Theme.Label);
+            // 용량은 '초기화'를 누를 때만 셈 (캐시 파일이 많아서 탭을 열 때 세면 멈춤).
+            Note("이 빌드 폴더의 셰이더 캐시: " + (ShaderCache.HasAny(Cnf.Folder) ? "있음 (용량은 초기화를 누르면 보여 줍니다)" : "없음") + " (cache\\shaders, cache\\pipelines\\blobs-*)", Theme.Label);
             Note("빌드를 새 버전으로 덮어썼을 때 쓰세요 (DelusionFix 1.5.2처럼 개발자가 셰이더 캐시를 새로 만들라고 권장할 때). 세이브와 설정(data), 나머지 캐시는 그대로 둡니다. 초기화한 뒤 첫 실행은 셰이더를 다시 만드느라 오래 걸리고, 다 만들 때까지 타이틀에서 키보드·패드가 안 먹습니다. 엔비디아 드라이버 셰이더 캐시와는 다른 것입니다.", Theme.Muted);
             Row(new[] { Btn("셰이더 캐시 초기화", 200, Theme.Border, delegate { ResetShaderCache(); }) });
         }
+
+        Sub("빌드 정리 (안 쓰는 빌드 지우기)");
+        Note("예전에 받거나 '빌드 zip 풀기'로 풀어 둔 빌드 중 안 쓰는 것을 골라서 지웁니다 (휴지통으로). 지금 쓰는 빌드와 세이브가 들어 있는 폴더는 목록에 나오지 않습니다.", Theme.Muted);
+        Row(new[] { Btn("안 쓰는 빌드 고르기", 200, Theme.Border, delegate { CleanBuilds(); }) });
 
         Sub("게임 폴더");
         Note(Cnf.GameOk ? "✔ " + Cnf.GameFolder : "⚠ " + (Cnf.GameFolder.Length > 0 ? Cnf.GameFolder + " 에 " + Cnf.GameExe + "가 없습니다." : "지정되지 않았습니다."), Cnf.GameOk ? Theme.Mint : Theme.Amber);
@@ -1828,6 +1955,75 @@ sealed class MainForm : Form {
             }),
             Btn("런처 설정 폴더 열기", 200, Theme.Border, delegate { Directory.CreateDirectory(Conf.Dir); Process.Start("explorer.exe", "\"" + Conf.Dir + "\""); }),
         });
+    }
+
+    /// 안 쓰는 빌드 폴더를 골라 휴지통으로 (지금 빌드, 세이브 폴더가 든 곳은 빼고).
+    void CleanBuilds() {
+        if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 정리해 주세요.", "스까런처"); return; }
+        string cur = Cnf.Ok ? Path.GetFullPath(Cnf.Folder).TrimEnd('\\') : "";
+        string data = Path.GetFullPath(Cnf.Data).TrimEnd('\\');
+        Func<string, string, bool> inside = (child, parent) => child.Equals(parent, StringComparison.OrdinalIgnoreCase) || child.StartsWith(parent + "\\", StringComparison.OrdinalIgnoreCase);
+        // 지울 곳: 스까런처가 풀어 둔 곳(builds\<zip 이름>)은 그 폴더 통째로, 그 밖은 빌드 폴더.
+        var targets = new List<string>();
+        Action<string> add = t => {
+            try {
+                t = Path.GetFullPath(t).TrimEnd('\\');
+                if (!Directory.Exists(t)) return;
+                foreach (string x in targets) if (x.Equals(t, StringComparison.OrdinalIgnoreCase)) return;
+                targets.Add(t);
+            } catch { }
+        };
+        string mine = Path.Combine(Conf.Dir, "builds");
+        if (Directory.Exists(mine)) foreach (string d in Directory.GetDirectories(mine)) add(d);
+        foreach (string f in Conf.Get("builds", "").Split('|')) {
+            if (f.Length == 0) continue;
+            string t = f;
+            try { if (inside(Path.GetFullPath(f), Path.GetFullPath(mine))) continue; } catch { }
+            add(t);
+        }
+        var items = new List<string[]>();   // { 폴더, 보이는 글 }
+        foreach (string t in targets) {
+            if (cur.Length > 0 && (inside(cur, t) || inside(t, cur))) continue;   // 지금 쓰는 빌드
+            if (inside(data, t)) continue;                                        // 세이브가 든 곳
+            string build = t;
+            if (!File.Exists(Path.Combine(Path.Combine(t, "bin"), "larp.exe")))
+                foreach (string sub in Directory.GetDirectories(t))
+                    if (File.Exists(Path.Combine(Path.Combine(sub, "bin"), "larp.exe"))) { build = sub; break; }
+            long mb = 0;
+            try { foreach (string fl in Directory.GetFiles(t, "*", SearchOption.AllDirectories)) mb += new FileInfo(fl).Length; } catch { }
+            mb /= 1024 * 1024;
+            bool saves = Directory.Exists(Path.Combine(Path.Combine(build, "data"), Cnf.TitleId));
+            items.Add(new[] { t, Cnf.NameOf(build) + "  ·  " + mb.ToString("N0") + " MB" + (saves ? "  ·  ⚠ 안에 세이브(data) 있음" : "") + "\n      " + t });
+        }
+        if (items.Count == 0) { MessageBox.Show(this, "지울 수 있는 빌드가 없습니다 (지금 쓰는 빌드는 지우지 않습니다).", "스까런처"); return; }
+
+        var dlg = new Form { Text = "안 쓰는 빌드 지우기", StartPosition = FormStartPosition.CenterParent, Size = new Size(P(760), P(460)), BackColor = Theme.Bg, ForeColor = Theme.Text, Font = Ui.Font(10f), FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false };
+        var head = new Label { Text = "지울 빌드를 체크하세요. 지금 쓰는 빌드(" + (Cnf.Ok ? Cnf.BuildName : "-") + ")는 목록에 없습니다.", AutoSize = false, Size = new Size(P(720), P(40)), Location = new Point(P(14), P(10)), ForeColor = Theme.Label };
+        var list = new CheckedListBox { Location = new Point(P(14), P(54)), Size = new Size(P(716), P(300)), BackColor = Theme.Panel, ForeColor = Theme.Text, BorderStyle = BorderStyle.FixedSingle, CheckOnClick = true, HorizontalScrollbar = true };
+        foreach (var it in items) list.Items.Add(it[1].Replace("\n      ", "   |   "));
+        var go = Ui.Button("선택한 빌드 휴지통으로", 240, 40, Theme.Pink, s);
+        go.Location = new Point(P(14), P(366));
+        var cancel = Ui.Button("닫기", 120, 40, Theme.Border, s);
+        cancel.Location = new Point(P(270), P(366));
+        cancel.Click += delegate { dlg.Close(); };
+        go.Click += delegate {
+            var pick = new List<string>();
+            foreach (int k in list.CheckedIndices) pick.Add(items[k][0]);
+            if (pick.Count == 0) { MessageBox.Show(dlg, "지울 빌드를 체크해 주세요.", "스까런처"); return; }
+            if (MessageBox.Show(dlg, pick.Count + "개 빌드 폴더를 휴지통으로 옮길까요?\n\n" + string.Join("\n", pick.ToArray()) + "\n\n휴지통에서 되살릴 수 있습니다 (휴지통이 없는 드라이브는 바로 지워집니다).", "빌드 지우기", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            string err = "";
+            Cursor = Cursors.WaitCursor;
+            foreach (string t in pick) {
+                try { Microsoft.VisualBasic.FileIO.FileSystem.DeleteDirectory(t, Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs, Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin); }
+                catch (Exception e) { err += "\n" + t + ": " + e.Message; }
+            }
+            Cursor = Cursors.Default;
+            MessageBox.Show(dlg, err.Length == 0 ? "휴지통으로 옮겼습니다." : "일부를 지우지 못했습니다:" + err, "스까런처");
+            dlg.Close();
+        };
+        dlg.Controls.Add(head); dlg.Controls.Add(list); dlg.Controls.Add(go); dlg.Controls.Add(cancel);
+        dlg.ShowDialog(this);
+        ShowPage("paths");
     }
 
     /// 빌드 폴더의 셰이더 캐시(cache\shaders, cache\pipelines\blobs-*)를 지움 (DelusionFix 안내와 같이).
