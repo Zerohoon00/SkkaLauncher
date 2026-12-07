@@ -1,0 +1,136 @@
+name: DelusionFix 새 릴리즈 디스코드 알림
+
+on:
+  schedule:
+    - cron: '0 * * * *'
+  workflow_dispatch:
+    inputs:
+      force_notify:
+        description: '현재 최신 릴리즈로 테스트 알림 강제 발송'
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+jobs:
+  check-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check DelusionFix latest release and notify Discord
+        id: check
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          FORCE_NOTIFY: ${{ github.event_name == 'workflow_dispatch' && inputs.force_notify || false }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import pathlib
+          import urllib.request
+
+          repo = "DelusionalWizard/DelusionFix"
+          state_file = pathlib.Path(".github/delusionfix-last-tag.txt")
+          last_tag = state_file.read_text(encoding="utf-8").strip() if state_file.exists() else ""
+
+          req = urllib.request.Request(
+              f"https://api.github.com/repos/{repo}/releases/latest",
+              headers={
+                  "Accept": "application/vnd.github+json",
+                  "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                  "User-Agent": "SkkaLauncher-Release-Watcher/1.0",
+              },
+          )
+          with urllib.request.urlopen(req, timeout=20) as resp:
+              rel = json.loads(resp.read().decode("utf-8"))
+
+          tag = rel.get("tag_name", "").strip()
+          name = rel.get("name") or tag
+          url = rel.get("html_url", f"https://github.com/{repo}/releases")
+          published_raw = rel.get("published_at", "")
+          body = (rel.get("body") or "릴리즈 노트가 없습니다.").strip()
+          assets = rel.get("assets") or []
+
+          is_new = bool(tag) and (tag != last_tag)
+          force = os.environ.get("FORCE_NOTIFY", "false").lower() == "true"
+
+          print(f"Latest tag: {tag}, Last recorded tag: {last_tag}, is_new={is_new}, force={force}")
+
+          if not is_new and not force:
+              print("No new release. Skipping notification.")
+              with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+                  f.write("changed=false\n")
+              raise SystemExit(0)
+
+          kst_str = published_raw
+          if published_raw:
+              try:
+                  dt = datetime.datetime.fromisoformat(published_raw.replace("Z", "+00:00"))
+                  kst = dt.astimezone(datetime.timezone(datetime.timedelta(hours=9)))
+                  kst_str = kst.strftime("%Y-%m-%d %H:%M (KST)")
+              except Exception:
+                  pass
+
+          if len(body) > 1600:
+              body = body[:1600].rstrip() + "\n… (전체 내용은 위 링크에서 확인)"
+
+          asset_lines = [
+              f"• [{a['name']}]({a['browser_download_url']})"
+              for a in assets[:8]
+              if a.get("name") and a.get("browser_download_url")
+          ]
+          asset_text = "\n".join(asset_lines) if asset_lines else "첨부 파일 없음"
+
+          prefix = "🧪 [테스트] " if (force and not is_new) else "🚀 "
+          payload = {
+              "username": "DelusionFix 릴리즈 알리미",
+              "embeds": [
+                  {
+                      "title": f"{prefix}{name}",
+                      "url": url,
+                      "description": body,
+                      "color": 0x5865F2,
+                      "fields": [
+                          {"name": "버전 태그", "value": f"`{tag}`", "inline": True},
+                          {"name": "발행 시각", "value": kst_str, "inline": True},
+                          {"name": "다운로드", "value": asset_text, "inline": False},
+                      ],
+                      "footer": {"text": f"{repo}"},
+                  }
+              ],
+          }
+
+          webhook_req = urllib.request.Request(
+              os.environ["DISCORD_WEBHOOK_URL"],
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Content-Type": "application/json",
+                  "User-Agent": "SkkaLauncher-Release-Watcher/1.0",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(webhook_req, timeout=20) as wresp:
+              print(f"Discord webhook status: {wresp.status}")
+
+          if is_new:
+              state_file.write_text(tag + "\n", encoding="utf-8")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as f:
+              f.write(f"changed={'true' if is_new else 'false'}\n")
+              f.write(f"tag={tag}\n")
+          PY
+
+      - name: Save latest tag
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/delusionfix-last-tag.txt
+          git commit -m "chore: record DelusionFix release ${{ steps.check.outputs.tag }}"
+          git push
