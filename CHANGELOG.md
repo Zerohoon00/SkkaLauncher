@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-12-08 (v1.7.2 + OptiScaler 10 XeMFG 6X) — Universal MFG Unlocker v1.7.3 통합
+
+### OptiScaler 10 + Universal MFG Unlocker `v1.7.3`
+- **2배 락 해제 → 최대 6배 XeMFG + Dynamic MFG**: `dashdogy/OptiScaler` (OptiScaler 10, `bin\d3d12.dll`) + `dashdogy/MFG-Unlocker v1.7.3` (`bin\OptiScaler\plugins\MFGUnlocker.asi`) 통합으로 RTX 20·30·40·50 텐서 코어(CUDA) 가속 멀티 프레임 생성(2X~6X) 지원
+- **핵심 충돌 해결**: `bin\d3d12.dll` 프록시 모드로 `LoadAsiPlugins` (`InitializeASI`) 정상 실행 + `larp.exe nv-profile` 무충돌 통과, `[XeFG] XeFGFlipQueue = off` 적용으로 DelusionFix/Menyoo `CreateSwapChainForHwnd (0x80004005)` 실패 해결
+- 배포팩 최신화: `SkkaLauncher-1208-DelusionFix-1.7.2-OptiScaler-XeFG_2026.12.08.zip` 및 `OptiScaler-10-XeMFG-6x-Addon_2026.12.08.zip` (기본 3X, `Insert` 메뉴에서 2X~6X 실시간 조절)
+
+---
+
 ## 2026-12-08 (v1.7.2 + KBM-Plus) — Larp 1.2.4 키마 5종 + 지도 마우스 + 스까런처 원클릭 통합
 
 ### KBM-Plus (`larp-kbm-plus/` Rust 64-bit `xinput1_4.dll`)

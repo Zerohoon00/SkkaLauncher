@@ -1,6 +1,6 @@
-# SkkaLauncher (2026.12.08.01 + KBM-Plus + DelusionFix v1.7.2 + OptiScaler XeFG)
+# SkkaLauncher (2026.12.08.01 + KBM-Plus + DelusionFix v1.7.2 + OptiScaler 10 XeMFG 6X)
 
-GTA VI(Xbox Series 파일)를 최신 **스까런처 (`2026.12.08.01` + KBM-Plus 통합판)**, **DelusionFix `v1.7.2`**, **OptiScaler `v0.9.5` (Intel XeFG · `.asi` 모드)** 조합으로 세팅·실행하기 위한 소스 및 설정 프리셋 저장소입니다.
+GTA VI(Xbox Series 파일)를 최신 **스까런처 (`2026.12.08.01` + KBM-Plus 통합판)**, **DelusionFix `v1.7.2`**, **OptiScaler 10 + Universal MFG Unlocker `v1.7.3` (Intel XeMFG 2X~6X + Dynamic MFG · RTX 텐서 코어 CUDA 가속)** 조합으로 세팅·실행하기 위한 소스 및 설정 프리셋 저장소입니다.
 
 ## 주요 업데이트 요약 (2026-12-08)
 
@@ -28,10 +28,10 @@ GTA VI(Xbox Series 파일)를 최신 **스까런처 (`2026.12.08.01` + KBM-Plus 
 - **`21:9 와이드 (3440x1440)` 공식 UI 추가** (`게임 시작` 탭 자동 추천) + 최근 빌드 4개 원클릭 전환 + 안 쓰는 빌드 휴지통 정리 + `경로` 탭 프리징 수정
 - **F4 치트**: Menyoo DX12 3.1.0 한글화판 (`bin\dxgi.dll`) + 자동 날씨 + 필수 DLL 자동 다운로드
 
-### 4. OptiScaler `v0.9.5` + Intel XeFG (`bin\mods\OptiScaler.asi` 전환)
-- 기존 `bin\winmm.dll` 방식에서 `larp.exe nv-profile` 호출 시 발생하던 스택 오버플로우 충돌을 해결하기 위해, **`bin\mods\OptiScaler.asi` + `OptiDllPath=..`** 공식 ASI 모드로 전환
-- `larp.exe`가 실제 게임 실행(`run --execute`) 시에만 OptiScaler를 로드하므로 **`nv-profile` 정상 통과 + F4 Menyoo(`bin\dxgi.dll`) 무충돌**
-- `presets/OptiScaler.ini`에 RTX 20·30 권장 프리셋 포함 (`Dx12Upscaler=dlss`, **DLSS Preset K**, **Depth-Aware RCAS 0.5**, `FGInput=upscaler`, `FGOutput=xefg`, `HUDFix=true`, `Dxgi=false`)
+### 4. OptiScaler 10 + Universal MFG Unlocker `v1.7.3` (`bin\d3d12.dll` + XeMFG 최대 6배)
+- 기존 `v0.9.5` (`bin\mods\OptiScaler.asi`)의 2배 락(`Max supported interpolations: 1`)을 해제하기 위해 **OptiScaler 10 (`bin\d3d12.dll`)** + **`bin\OptiScaler\plugins\MFGUnlocker.asi`** (`dashdogy/MFG-Unlocker v1.7.3`) 구조로 업그레이드
+- **RTX 20 / 30 / 40 / 50 텐서 코어(CUDA) 가속** 및 AMD 글카에서 **인텔 XeMFG 2X ~ 6X + Dynamic MFG** 해금 (`larp.exe nv-profile` 정상 통과 + F4 Menyoo `bin\dxgi.dll` 무충돌 검증 완료)
+- `presets/OptiScaler.ini`에 검증된 기본 프리셋 포함 (`Dx12Upscaler=dlss`, **DLSS Preset K**, `FGInput=Upscaler`, `FGOutput=XeFG`, `InterpolationCount=2` [3X 기본, `Insert` 메뉴에서 2X~6X 실시간 조절], **`XeFGFlipQueue=off`** [스왑체인 `0x80004005` 충돌 방지 필수], `LoadAsiPlugins=true`, `HUDFix=true`, `Dxgi=false`)
 
 ---
 
@@ -43,7 +43,7 @@ SkkaLauncher/
 ├── larp-kbm-plus/         # Rust 64-bit xinput1_4.dll 소스 (비행/운전특수키/ADS감도/맨손펀치/퍼즐드래그/지도마우스)
 ├── menyoo-source/         # F4 치트 Menyoo DX12 3.1.0 한글화 Rust 소스
 ├── presets/               # DelusionFix 1.7.2 + OptiScaler XeFG 권장 설정 프리셋
-│   ├── OptiScaler.ini     # bin\mods\OptiScaler.asi용 (OptiDllPath=.., Preset K, RCAS 0.5, XeFG 2x)
+│   ├── OptiScaler.ini     # bin\d3d12.dll용 (OptiScaler 10 + MFGUnlocker, Preset K, XeMFG 3X~6X, XeFGFlipQueue=off)
 │   └── options.ini.example# DelusionFix 8GB 기본 옵션 템플릿
 ├── larp-src/              # (레거시 아카이브) DelusionFix 1.3.4 한글·F4 패치 Rust 소스
 ├── .github/workflows/     # DelusionFix 신규 릴리즈 Discord 자동 알림 워크플로우
