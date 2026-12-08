@@ -1,17 +1,25 @@
 # Changelog
 
+## 2026-12-08 (v1.7.2) — DelusionFix v1.7.2 (8GB 카드 필수 핫픽스)
+
+### DelusionFix `v1.7.1` → `v1.7.2`
+- **8GB 카드 `"Memory running low"` & 프레임 저하 수정**: `v1.7.0`~`1.7.1`에서 VRAM 90% 초과 시 텍스처를 강제 퇴출하던 메모리 워치 기준을 **실제 예산 초과(>100%)**로 수정하고, 경고도 3분 연속 초과(또는 커밋 92% 초과) 시에만 표시하도록 개선
+- `v1.7.1`과 셰이더 캐시 100% 호환 (`v1.7.0` 이하에서는 첫 실행 시 1회 재컴파일)
+
+---
+
 ## 2026-12-08 (v1.7.1) — DelusionFix v1.7.1 + OptiScaler.asi 충돌 해결 + 배포팩 최신화
 
 ### DelusionFix `v1.6.0` → `v1.7.1`
 - **CPU 병목 완화**: 락-프리 메모리 범위 검사(`Thanos-Larp 5.5.1`), 업로드 복사 병합(`GIMZZY 4.0.4`), `codegen-units=1` 릴리즈 최적화
-- **8GB VRAM 강화**: 메모리 워치(한계 근접 시 자동 캐시 정리·알림), 계층형 상주 우선순위(오래된 텍스처 우선 퇴출), ReBAR 미지원 폴백, 추가 8GB 튜닝 스위치
+- **8GB VRAM 강화**: 메모리 워치, 계층형 상주 우선순위(오래된 텍스처 우선 퇴출), ReBAR 미지원 폴백, 추가 8GB 튜닝 스위치
 - **동적 날씨 자체 수정**: `larp-weather-fix` 기본 탑재 (미션 후 날씨 고정 해결)
 - **안정성 & AMD 핫픽스 (`v1.7.1`)**: GPU readback 레이스(`#1774`), D3D12 가드, 종료 시 패드 진동 정지, AMD 로딩 직후 `0x887A0006` 크래시 수정 (16비트 wave sum 셰이더 번역)
 - **RTX 40·50**: `Skodar` 자동 선택 및 Streamline 백엔드 DLSS 업스케일링 복구
 
 ### OptiScaler `v0.9.5` 구조 개선 (`bin\winmm.dll` → `bin\mods\OptiScaler.asi`)
 - `bin\winmm.dll` 배치 시 `SkkaLauncher 12.08.01`의 `larp.exe nv-profile` 호출과 충돌(스택 오버플로우)하는 문제 발견 및 해결
-- `bin\mods\OptiScaler.asi` + `OptiDllPath=..` 방식으로 전환하여 `nv-profile` 0.2초 정상 통과 및 게임 본 실행 시에만 깔끔하게 로드되도록 수정
+- `bin\mods\OptiScaler.asi` + `OptiDllPath=..` 방식으로 전환하여 `nv-profile` 정상 통과 및 게임 본 실행 시에만 깔끔하게 로드되도록 수정
 
 ---
 
@@ -30,27 +38,8 @@
 ---
 
 ## 2026-12-07 — SkkaLauncher 2026.12.07.05 + DelusionFix v1.6.0 + OptiScaler XeFG
-
-### SkkaLauncher (`launcher/` & `menyoo-source/`)
-- 공식 신버전 스까런처 소스 **`2026.12.07.05`** (CNF 기반 빌드 통합 실행기)로 갱신
-- **Menyoo DX12 3.1.0 한글화판 (`menyoo-source/`)** 추가 (`bin\dxgi.dll` 기반 F4 트레이너)
-- **자동 날씨** 기능 추가 (`날씨·치트` 탭 — 빈도, 비 오는 정도, 희귀 날씨 조절)
-- `DLSS 레이 리컨스트럭션(dlss-rr)` + 프리셋(`D/E/F`), `MVFG`, 화면 모드(창/전체화면), `셰이더 캐시 초기화`, 필수 런타임/업스케일러 자동 다운로드 지원
-
-### DelusionFix `v1.3.4` → `v1.6.0` 업그레이드 내역 정리
-- **v1.4.0**: 5초 주기 `host::sweep` 스톨 제거, 장시간 메모리 누수/디스크립터 정리, 검은 네모 수정, DLSS/FSR 시 중복 게임 TAA 자동 비활성화
-- **v1.5.0**: 네모 그림자 셰이더 수정, 오디오 크래클링 완화, 창 재생성 화이트스크린 복구
-- **v1.5.1**: Ultimate Edition / Vice City Pack 애드온 인식 복구, 마우스 1:1 직결(`native_aim`) 기본화
-- **v1.5.2**: 대규모 런타임·셰이더 개편 (NVIDIA 파이프라인 캐싱 순서 수정, 장시간 프레임 저하 수정 — 클린 셰이더 캐시 권장)
-- **v1.6.0**: 8GB VRAM 밉 텍스처 제한·압박 시 힙 트리밍·업로드 취소, AVX2 BCPack 디코딩, `larp precompile`, 얕은 물/소프트 섀도우/모션 블러 0 버그 수정, XMA 분할 프레임 복구, 인트로 스킵 후 후속 영상 재생, Skodar(RTX 40/50) 통합
-
-### OptiScaler `v0.9.5` + Intel XeFG 프리셋 (`presets/`)
-- `presets/OptiScaler.ini` 추가 (`Dx12Upscaler=dlss`, `FGInput=upscaler`, `FGOutput=xefg`, `HUDFix=true`, `Dxgi=false`)
-- `presets/options.ini.example` 추가 (DelusionFix 8GB 기본 템플릿)
-
----
+- 공식 신버전 스까런처 소스 **`2026.12.07.05`** (통합 실행기 + Menyoo DX12 3.1.0 한글화 + 자동 날씨) 반영
+- DelusionFix `v1.3.4` → `v1.6.0` 업그레이드 및 OptiScaler `v0.9.5` XeFG 프리셋 추가
 
 ## 2026-12-06 — Initial Commit (DelusionFix 1.3.4 한글·F4 업그레이드판)
-- DelusionFix 1.3.4 Rust 소스(`larp-src/`)에 한국어 F9/F10 및 F4 메뉴 포팅
-- 구버전 스까런처의 `larp.exe` 강제 덮어쓰기 차단 및 DelusionFix 확장 옵션 UI 추가
-- `.github/workflows/watch-delusionfix.yml` 시간당 DelusionFix 신규 릴리즈 Discord 알림 추가
+- DelusionFix 1.3.4 Rust 소스(`larp-src/`)에 한국어 F9/F10 및 F4 메뉴 포팅 및 `.github` Discord 릴리즈 알림 추가
