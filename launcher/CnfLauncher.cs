@@ -327,6 +327,10 @@ static class Input {
     public static bool MouseOn { get { return Conf.Get("skka-input", "0") == "1"; } }
     /// 키보드·마우스 끄기 (패드만): 빌드 자체 키보드·마우스를 LARP_CONTROLS=pad로 끔.
     public static bool KbmOff { get { return Conf.Get("kbm-off", "0") == "1"; } }
+    /// KBM 확장 모드: 0=기본, 1=KBM-Plus 1번(5종+지도 DLL), 2=순정 2번(Classic PC + 퍼즐 3배).
+    public static int KbmMode { get { int v; return int.TryParse(Conf.Get("kbm-mode", "0"), out v) ? v : 0; } }
+    public static bool IsKbmPlus { get { return !MouseOn && !KbmOff && KbmMode == 1; } }
+    public static bool IsKbmNative2 { get { return !MouseOn && !KbmOff && KbmMode == 2; } }
 
     /// 키보드 방식: "larp" (gamingwithhomie판 larp 자체, controls.ini) 또는 "old" (예전 스까런처 xinput DLL, 상황별 키 bindings.ini).
     public static bool OldKeys { get { return true; } }
@@ -340,7 +344,7 @@ static class Input {
     static string OldIni { get { return Path.Combine(Bin, "skka-input.ini"); } }
     const float OldBaseSens = 0.0015f;
     /// 지금 방식의 키 파일.
-    public static string KeyFile { get { return OldKeys ? OldBindings : Bindings; } }
+    public static string KeyFile { get { return (IsKbmPlus || IsKbmNative2) ? Bindings : (OldKeys ? OldBindings : Bindings); } }
 
     [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
     static extern bool WritePrivateProfileString(string section, string key, string value, string file);
@@ -633,23 +637,38 @@ static class Bundled {
     public static void Install(string folder, bool repair) {
         string bin = Path.Combine(folder, "bin");
         Directory.CreateDirectory(bin);
-        // 스까 상황별 키보드·마우스: 켰을 때만 입력 DLL(bin\\xinput1_4.dll)을 넣고, 껐으면 스까런처 DLL을 .off로.
+        // 스까 상황별 키보드·마우스 / KBM-Plus 1번 / 순정 2번 / 끄기 처리.
         string xin = Path.Combine(bin, "xinput1_4.dll");
+        string ctrl = Path.Combine(folder, "controls.ini");
         if (Input.MouseOn) {
             using (var s = Res("xinput1_4.dll")) {
                 if (s != null && !Same(xin, s)) { s.Position = 0; using (var f = File.Create(xin)) s.CopyTo(f); }
             }
             try { Input.PrepareOld(); } catch { }
+        } else if (Input.IsKbmPlus) {
+            using (var s = Res("kbm-plus.dll")) {
+                if (s != null && !Same(xin, s)) { s.Position = 0; using (var f = File.Create(xin)) s.CopyTo(f); }
+            }
+            try {
+                bool needWrite = !File.Exists(ctrl);
+                if (!needWrite) {
+                    string cur = File.ReadAllText(ctrl, Encoding.UTF8);
+                    if (!cur.Contains("map_mouse") || cur.Contains("KBM Mode 2")) needWrite = true;
+                }
+                if (needWrite) using (var s = Res("controls-mode1.ini")) if (s != null) { using (var f = File.Create(ctrl)) s.CopyTo(f); }
+            } catch { }
         } else {
-            // 스까 상황별 키를 안 쓰면 스까런처 입력 DLL을 끔 (남아 있으면 엑스박스 패드 자리를 차지해 패드가 안 먹음).
-            // DLL 안의 "skka-input.ini"는 UTF-16 글자라서 ASCII로만 찾으면 못 알아봄 (그래서 예전엔 안 꺼졌음).
+            // 스까 상황별 키·KBM-Plus를 안 쓰면 입력 DLL을 .off로 끔 (남아 있으면 패드/빌드 키마와 겹칠 수 있음).
             try {
                 if (File.Exists(xin)) {
                     byte[] bytes = File.ReadAllBytes(xin);
+                    string asc = Encoding.ASCII.GetString(bytes);
                     bool ours = Encoding.Unicode.GetString(bytes).Contains("skka-input.ini")
                         || (bytes.Length > 1 && Encoding.Unicode.GetString(bytes, 1, bytes.Length - 1).Contains("skka-input.ini"))
-                        || Encoding.ASCII.GetString(bytes).Contains("skka-input.ini")
-                        || Encoding.ASCII.GetString(bytes).Contains("MenyooDX12MenuOpen");
+                        || asc.Contains("skka-input.ini")
+                        || asc.Contains("MenyooDX12MenuOpen")
+                        || asc.Contains("larp-kbm-plus.log")
+                        || asc.Contains("LarpKbmPlusSink");
                     if (ours) {
                         if (File.Exists(xin + ".off")) File.Delete(xin + ".off");
                         File.Move(xin, xin + ".off");
@@ -661,6 +680,16 @@ static class Bundled {
                 string ini = Path.Combine(bin, "skka-input.ini");
                 if (File.Exists(ini)) { string t = File.ReadAllText(ini); if (t.Contains("mouse=1")) File.WriteAllText(ini, t.Replace("mouse=1", "mouse=0")); }
             } catch { }
+            if (Input.IsKbmNative2) {
+                try {
+                    bool needWrite = !File.Exists(ctrl);
+                    if (!needWrite) {
+                        string cur = File.ReadAllText(ctrl, Encoding.UTF8);
+                        if (cur.Contains("KBM Mode 1") || cur.Contains("flight_throttle_up")) needWrite = true;
+                    }
+                    if (needWrite) using (var s = Res("controls-mode2.ini")) if (s != null) { using (var f = File.Create(ctrl)) s.CopyTo(f); }
+                } catch { }
+            }
         }
         // F4 치트 = menyoo (bin\\dxgi.dll + bin\\menyooStuff). 끄면 dxgi.dll을 .off로.
         try { Menyoo(bin, Conf.Get("cheats", "1") == "1"); } catch { }
@@ -1637,6 +1666,11 @@ sealed class MainForm : Form {
             psi.EnvironmentVariables["LARP_CONTROLS"] = "pad";
             psi.EnvironmentVariables["LARP_KEYS"] = "old";
             psi.EnvironmentVariables["LARP_KEY_PROMPTS"] = Input.OldBindings;
+        } else if (Input.IsKbmPlus) {
+            // KBM-Plus 1번 방식: 빌드 자체 키마는 끄고 내장 KBM-Plus xinput1_4.dll(5종 기능 + 지도 마우스) 활성화.
+            psi.EnvironmentVariables["LARP_CONTROLS"] = "pad";
+            psi.EnvironmentVariables["LARP_KBM_PLUS"] = "1";
+            psi.EnvironmentVariables["LARP_PROMPTS"] = "xbox";
         } else if (Input.KbmOff) {
             // 키보드·마우스 끄기 (패드만): 빌드 자체 키보드·마우스를 끔. F9·F10 메뉴와 F4 치트는 키보드 그대로.
             psi.EnvironmentVariables["LARP_CONTROLS"] = "pad";
@@ -1789,18 +1823,41 @@ sealed class MainForm : Form {
         if (!Cnf.Ok) { Note("빌드 폴더를 먼저 '경로' 탭에서 골라 주세요.", Theme.Amber); return; }
 
         Sub("마우스·키보드");
-        bool mo = Input.MouseOn, kbOff = !mo && Input.KbmOff;
-        Note(mo ? "✔ 스까 상황별 키보드·마우스를 씁니다 (빌드 자체 키보드·마우스는 꺼 둠)." : kbOff ? "✔ 키보드·마우스를 끕니다 (패드만)." : "빌드 자체 키보드·마우스를 씁니다 (기본).", mo || kbOff ? Theme.Mint : Theme.Label);
-        Choice(new[] { new[] { "0", "빌드 기능 쓰기", "170" }, new[] { "1", "스까 상황별 키 쓰기", "200" }, new[] { "2", "끄기 (패드만)", "150" } }, mo ? "1" : kbOff ? "2" : "0", v => {
+        bool mo = Input.MouseOn, kbOff = !mo && Input.KbmOff, kp1 = Input.IsKbmPlus, kn2 = Input.IsKbmNative2;
+        string curMode = mo ? "1" : kbOff ? "2" : kp1 ? "3" : kn2 ? "4" : "0";
+        string status = mo ? "✔ 스까 상황별 키보드·마우스를 씁니다 (빌드 자체 키보드·마우스는 꺼 둠)."
+            : kp1 ? "✔ KBM-Plus 1번 방식 (5종 풀기능 + 지도 마우스 + 부드러운 IJKL) 활성화됨."
+            : kn2 ? "✔ 순정 2번 방식 (Classic PC 배치 + 공식 지도 마우스 + 퍼즐 R스틱 3배) 활성화됨."
+            : kbOff ? "✔ 키보드·마우스를 끕니다 (패드만)."
+            : "빌드 자체 키보드·마우스를 씁니다 (기본).";
+        Note(status, (mo || kbOff || kp1 || kn2) ? Theme.Mint : Theme.Label);
+        Action<string> pickMode = v => {
             if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 바꿔 주세요.", "스까런처"); return; }
             Conf.Set("skka-input", v == "1" ? "1" : "0");
             Conf.Set("kbm-off", v == "2" ? "1" : "0");
+            Conf.Set("kbm-mode", v == "3" ? "1" : v == "4" ? "2" : "0");
             try { if (Cnf.Ok) Bundled.Install(Cnf.Folder); } catch { }
             ShowPage("pad");
-        });
-        Note("빌드 기능: dilih·DelusionFix는 빌드 폴더의 bindings.ini로 키보드·마우스를 씁니다. CNF 원본은 키보드·마우스 조작이 없습니다." + "\n"
-            + "스까 상황별 키: 스까런처 입력 DLL(bin" + "\\" + "xinput1_4.dll)이 키보드를 패드처럼 넣고 마우스로 카메라를 1:1로 돌립니다. 걷기·조준·차량·자전거·항공기마다 키를 따로 정하고, 게임 안 F4 치트 → '키 배치'에서 바로 바꿀 수 있습니다. 켜면 빌드 자체 키보드·마우스는 겹치지 않게 꺼집니다. 마우스 풀기 F6, 감도 [ ]." + "\n"
-            + "끄기 (패드만): 게임 조작은 패드로만 합니다. 키보드로 캐릭터가 움직이거나 마우스로 시점이 돌지 않습니다. F4 치트, F9·F10 빌드 메뉴는 그대로 키보드로 씁니다. 빌드가 지원할 때만 됩니다 (dilih·DelusionFix). 패드를 누르기 전까지는 빌드의 기본 키보드 몇 개가 먹을 수 있습니다.", Theme.Muted);
+        };
+        Choice(new[] { new[] { "0", "빌드 기능 쓰기", "170" }, new[] { "1", "스까 상황별 키 쓰기", "190" }, new[] { "2", "끄기 (패드만)", "150" } }, curMode, pickMode);
+        Choice(new[] { new[] { "3", "KBM-Plus 1번 (5종+지도)", "240" }, new[] { "4", "순정 2번 (Classic+3배)", "230" } }, curMode, pickMode);
+        Note("• KBM-Plus 1번: 비행기/헬기 전용 키, 운전 중 G(경적)/Q(라디오)/H(전조등) 분리, 조준 감도(0.65), 맨손 좌클릭 펀치, 퍼즐 R/Mouse5 스틱 고정 + 부드러운 IJKL, 지도 마우스 드래그/휠 줌 지원. (Xbox 아이콘 자동 적용, F6 마우스 풀기, [ ] 감도, controls.ini 실시간 반영)" + "\n"
+            + "• 순정 2번: 별도 DLL 없이 DelusionFix 공식 키마 + Larp 1.2.4 Classic PC 배치 + 공식 지도 마우스(MenuMouse) + 정확한 PC 키캡(F/LMB/RMB) + 퍼즐 Alt+마우스 R스틱 감도 3배 적용." + "\n"
+            + "• 빌드 기능 / 스까 상황별 키 / 끄기(패드만): 기존 스까런처 방식 그대로 사용. (전환 시 DLL 자동 설치·해제)", Theme.Muted);
+        if (kp1 || kn2) {
+            Row(new[] {
+                Btn("controls.ini 열기", 180, Theme.Border, delegate { OpenBindings(); }),
+                Btn("기본값으로 복원", 160, Theme.Border, delegate {
+                    if (Cnf.Running) { MessageBox.Show(this, "게임을 끈 뒤 복원해 주세요.", "스까런처"); return; }
+                    try {
+                        string res = kp1 ? "controls-mode1.ini" : "controls-mode2.ini";
+                        using (var s = System.Reflection.Assembly.GetExecutingAssembly().GetManifestResourceStream(res))
+                            if (s != null) using (var f = File.Create(Input.Bindings)) s.CopyTo(f);
+                        MessageBox.Show(this, "controls.ini를 " + (kp1 ? "1번(KBM-Plus)" : "2번(순정 3배)") + " 기본값으로 복원했습니다.", "스까런처");
+                    } catch (Exception ex) { MessageBox.Show(this, "복원 실패: " + ex.Message, "스까런처"); }
+                })
+            });
+        }
         if (mo) {
             Row(new[] { Btn("키 배치 파일 열기", 180, Theme.Border, delegate { OpenBindings(); }) });
             float sens = Input.Sens;

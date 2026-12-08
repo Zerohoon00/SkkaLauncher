@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-12-08 (v1.7.2 + KBM-Plus) — Larp 1.2.4 키마 5종 + 지도 마우스 + 스까런처 원클릭 통합
+
+### KBM-Plus (`larp-kbm-plus/` Rust 64-bit `xinput1_4.dll`)
+- **비행기/헬기 전용 키 (`flight_*`, `flight_mouse`)**: 조종석 탑승 시 Classic PC 항공기 키 자동 전환
+- **운전 중 특수키 분리 (`horn`, `radio_wheel`, `headlights`)**: 운전석에서 `G` 경적 / `Q` 라디오·차량 메뉴 / `H` 전조등 분리 (도보 `G` 천천히 걷기 `walk_scale=0.4`)
+- **조준 시 별도 감도 (`ads_sensitivity`)**: 도보 중 총기 장착 + 우클릭 조준 시 1:1 마우스 감도 배율 적용
+- **맨손 좌클릭 펀치 (`lmb_melee`)**: 도보 중 맨손(`0xA2719263`) 상태에서 좌클릭 시 근접 공격(`X`) 동시 입력
+- **퍼즐 스틱 고정 드래그 + 부드러운 `IJKL`**: `Mouse4`(L스틱) / `R`·`Mouse5`(R스틱) 누른 채 마우스 이동 시 멈춰도 스틱 각도 고정, `IJKL` 부드러운 아날로그 가속
+- **지도·메뉴 마우스 (`map_mouse=1`)**: 시간 기반 감쇠 + 36% 데드존 부스트 드래그 이동, `RAWMOUSE` 2바이트 패딩 수정으로 마우스 휠 확대/축소 및 인게임 휠 무기 교체 정상 작동, 클릭 `A`/`B`/`X` 및 옆버튼 탭 전환
+- **안전 설계**: `ReadProcessMemory` 기반 크래시 방지 메모리 읽기, 실제 엑박 패드 자동 패스스루, `LARP_CONTROLS=pad` / `LARP_KBM_PLUS=1` 시에만 활성화
+
+### 스까런처 통합 (`launcher/CnfLauncher.cs`)
+- **[패드·최적화] → 마우스·키보드** 탭에 **`KBM-Plus 1번 (5종+지도)`** / **`순정 2번 (Classic+3배)`** 원클릭 버튼 추가
+- 모드 전환 시 `bin\xinput1_4.dll` 및 `controls.ini` 자동 설치·해제 + `controls.ini 열기` / `기본값으로 복원` 버튼 추가
+- AllInOne 및 OptiScaler-XeFG 1.7.2 배포팩의 `SkkaLauncher.exe`를 통합판으로 교체
+
+---
+
 ## 2026-12-08 (v1.7.2) — DelusionFix v1.7.2 (8GB 카드 필수 핫픽스)
 
 ### DelusionFix `v1.7.1` → `v1.7.2`
